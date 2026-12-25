@@ -1,0 +1,177 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { Brain, Save, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import type { UserPreferenceMemory } from "@/types";
+
+export default function PreferencesPage() {
+  const [prefs, setPrefs] = useState<UserPreferenceMemory | null>(null);
+  const [hasHistory, setHasHistory] = useState(false);
+  const [unauth, setUnauth] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [cuisines, setCuisines] = useState("");
+  const [spice, setSpice] = useState("");
+  const [notes, setNotes] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const loadPrefs = async () => {
+    const res = await fetch("/api/preferences");
+    if (res.status === 401) {
+      setUnauth(true);
+      setLoading(false);
+      return;
+    }
+    if (res.ok) {
+      const json = await res.json();
+      setHasHistory(Boolean(json.has_history));
+      const p = json.preferences as UserPreferenceMemory;
+      setPrefs(p);
+      setCuisines((p.favorite_cuisines ?? []).join(", "));
+      setSpice(
+        p.preferred_spice_level !== null && p.preferred_spice_level !== undefined
+          ? String(p.preferred_spice_level)
+          : ""
+      );
+      setNotes(p.notes ?? "");
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    void loadPrefs();
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    const res = await fetch("/api/preferences", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        favorite_cuisines: cuisines
+          .split(",")
+          .map((c) => c.trim())
+          .filter(Boolean),
+        preferred_spice_level: spice === "" ? null : Number(spice),
+        notes,
+      }),
+    });
+    if (res.ok) {
+      setMsg("Preference memory updated.");
+      await loadPrefs();
+    }
+  };
+
+  const handleReset = async () => {
+    await fetch("/api/preferences", { method: "DELETE" });
+    setMsg("Preference memory cleared.");
+    await loadPrefs();
+  };
+
+  if (loading) {
+    return <p className="py-10 text-center text-sm">Loading memory...</p>;
+  }
+
+  if (unauth) {
+    return (
+      <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
+        <Brain className="mx-auto h-8 w-8 text-[var(--primary)]" />
+        <p className="text-sm text-[var(--muted-foreground)]">
+          Sign in to inspect, edit, or delete your Genie preference memory.
+        </p>
+        <Link href="/login">
+          <Button>Sign in</Button>
+        </Link>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Brain className="h-5 w-5 text-[var(--primary)]" />
+            Genie Preference Memory
+          </CardTitle>
+          <p className="text-xs text-[var(--muted-foreground)]">
+            Derived strictly from your real placed orders in Supabase PostgreSQL. You can inspect, edit, or erase it anytime.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="rounded-xl bg-[var(--muted)]/50 p-3 text-xs">
+            <p className="font-semibold">
+              Verified Order History:{" "}
+              {hasHistory ? "Active" : "No placed orders yet"}
+            </p>
+            {prefs && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {prefs.favorite_restaurant_ids.map((id) => (
+                  <Badge key={id}>Fav Restaurant: {id}</Badge>
+                ))}
+                {prefs.frequent_dish_ids.map((id) => (
+                  <Badge key={id} variant="muted">
+                    Frequent Dish: {id}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="space-y-1">
+              <label className="text-xs font-medium">
+                Favorite Cuisines (comma-separated)
+              </label>
+              <Input
+                value={cuisines}
+                onChange={(e) => setCuisines(e.target.value)}
+                placeholder="South Indian, Biryani"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium">
+                Preferred Spice Level (0 to 5, blank if unset)
+              </label>
+              <Input
+                type="number"
+                min={0}
+                max={5}
+                value={spice}
+                onChange={(e) => setSpice(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium">Personal Taste Notes</label>
+              <Input
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Prefer less oil, extra sambar"
+              />
+            </div>
+
+            {msg && <p className="text-xs text-emerald-600">{msg}</p>}
+
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit">
+                <Save className="h-4 w-4" />
+                Save Memory
+              </Button>
+              <Button type="button" variant="destructive" onClick={handleReset}>
+                <Trash2 className="h-4 w-4" />
+                Delete All Memory
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
