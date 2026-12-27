@@ -259,7 +259,8 @@ export function streamGenieWithFallback<TOOLS extends ToolSet>(params: {
 
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
-      const providerErrors: string[] = [];
+      try {
+        const providerErrors: string[] = [];
 
       for (const cfg of candidates) {
         const maxAttempts = 2;
@@ -309,12 +310,18 @@ export function streamGenieWithFallback<TOOLS extends ToolSet>(params: {
                 wroteContent = true;
               }
 
-              // Hold off writing error chunks when we can still fall back cleanly
-              if (value.type === "error" && !wroteContent) {
-                break;
-              }
+  // Hold off writing error chunks when we can still fall back cleanly
+  if (value.type === "error" && !wroteContent) {
+    break;
+  }
 
-              writer.write(value);
+  // Never surface raw provider error text (e.g. Groq TPM 429) to the client
+  if (value.type === "error") {
+    const safeValue = { ...value, errorText: "Genie's AI providers are currently rate-limited or unavailable." };
+    writer.write(safeValue);
+  } else {
+    writer.write(value);
+  }
             }
 
             if (!streamErrorMsg || wroteContent) {
@@ -358,6 +365,18 @@ export function streamGenieWithFallback<TOOLS extends ToolSet>(params: {
       });
       writer.write({ type: "text-end", id: textId });
       console.error("[Genie AI] All providers failed:", providerErrors.join(" | "));
+      } catch (err) {
+        console.error("[Genie AI] Unexpected stream error:", sanitizeErrorMessage(err));
+        const textId = `err_${Date.now()}`;
+        writer.write({ type: "text-start", id: textId });
+        writer.write({
+          type: "text-delta",
+          id: textId,
+          delta:
+            "Genie's AI providers are currently rate-limited or unavailable. Your cart and conversation have been preserved—please retry in a moment or use the Menu & Cart panels directly.",
+        });
+        writer.write({ type: "text-end", id: textId });
+      }
     },
   });
 
