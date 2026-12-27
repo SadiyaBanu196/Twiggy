@@ -1,5 +1,17 @@
 # Twiggy Genie — AI-Native Food Commerce Platform
 
+## 🚀 Live Demo & Demo Credentials
+
+[**Live Demo**](https://twiggy-woad-beta.vercel.app)
+
+Use the following account to explore Twiggy Genie:
+
+- **Email:** twiggy.demo@gmail.com
+- **Password:** TwiggyDemo@2026
+
+Explore AI-powered restaurant discovery, conversational food ordering, Genie, group orders, and personalized preferences.
+
+
 Twiggy Genie is an AI-native food ordering and commerce platform built with Next.js, Supabase PostgreSQL, and a remote Model Context Protocol (MCP) server.
 
 It enables users to discover restaurants, customize orders, and place food orders using natural language in **English, Hindi, or Hinglish** through its AI ordering agent, **Genie**, or through external MCP clients such as Claude Desktop, Cursor, and MCP Inspector.
