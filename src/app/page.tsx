@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  Sparkles,
+  Bot,
   Search,
   CloudRain,
   Sun,
@@ -295,13 +295,13 @@ export default function HomePage() {
   return (
     <div className="space-y-6">
       {/* Hero */}
-      <section className="flex flex-col justify-between gap-4 rounded-3xl border border-[var(--border)] bg-gradient-to-br from-[var(--accent)] via-[var(--card)] to-[var(--card)] p-6 sm:flex-row sm:items-center">
+      <section className="flex flex-col justify-between gap-4 rounded-3xl border border-[var(--border)] bg-[var(--card)] p-6 sm:flex-row sm:items-center">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--primary)]/15 px-3 py-1 text-xs font-semibold text-[var(--primary)]">
+          <div className="inline-flex items-center gap-2 rounded-full bg-[var(--card)]/70 px-3 py-1 text-xs font-semibold text-[var(--accent-foreground)]">
             <ShieldCheck className="h-3.5 w-3.5" />
             Deterministic Diet, Allergen &amp; Budget Guardrails
           </div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+          <h1 className="text-2xl font-semibold sm:text-3xl">
             Order smarter with Twiggy Genie
           </h1>
           <p className="max-w-2xl text-sm text-[var(--muted-foreground)]">
@@ -312,14 +312,14 @@ export default function HomePage() {
         <div className="flex shrink-0 flex-wrap gap-2">
           <Link href="/genie">
             <Button size="lg">
-              <Sparkles className="h-4 w-4" />
+              <Bot className="h-4 w-4" />
               Open Genie AI
             </Button>
           </Link>
           {!profile && !authLoading && (
             <Link href="/signup">
               <Button size="lg" variant="outline">
-                Create Free Account
+                Create account
               </Button>
             </Link>
           )}
@@ -327,7 +327,7 @@ export default function HomePage() {
       </section>
 
       {authError && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
           <span>
             Account state could not be loaded: {authError}. Browsing is still available.
           </span>
@@ -341,11 +341,11 @@ export default function HomePage() {
       {/* Weather & Time Context Banner */}
       {suggestions && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 py-3 text-xs">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3">
             {suggestions.context.condition === "rainy" ? (
-              <CloudRain className="h-5 w-5 text-sky-500" />
+              <CloudRain className="h-5 w-5 text-[var(--muted-foreground)]" />
             ) : (
-              <Sun className="h-5 w-5 text-amber-500" />
+              <Sun className="h-5 w-5 text-[var(--muted-foreground)]" />
             )}
             <div>
               <p className="font-semibold">{suggestions.context.headline}</p>
@@ -363,12 +363,14 @@ export default function HomePage() {
       <Card>
         <CardContent className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
           <Input
+            aria-label="Search dishes or restaurants"
             placeholder="Search dishes or restaurants..."
             value={filters.query}
             onChange={(e) => updateFilters({ query: e.target.value })}
             className="lg:col-span-2"
           />
           <select
+            aria-label="City"
             value={filters.city}
             onChange={(e) => updateFilters({ city: e.target.value })}
             className="h-10 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm"
@@ -380,6 +382,7 @@ export default function HomePage() {
             ))}
           </select>
           <select
+            aria-label="Cuisine"
             value={filters.cuisine}
             onChange={(e) => updateFilters({ cuisine: e.target.value })}
             className="h-10 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm"
@@ -392,6 +395,7 @@ export default function HomePage() {
             ))}
           </select>
           <Input
+            aria-label="Maximum price in rupees"
             type="number"
             placeholder="Max ₹ price"
             value={filters.maxPrice}
@@ -399,12 +403,15 @@ export default function HomePage() {
           />
           <div className="flex items-center gap-2">
             <Input
+              aria-label="Maximum delivery time in minutes"
               type="number"
               placeholder="Max ETA (m)"
               value={filters.maxEta}
               onChange={(e) => updateFilters({ maxEta: e.target.value })}
             />
             <Button
+              aria-label="Search safe restaurants"
+              title="Search safe restaurants"
               onClick={() => void loadSearch(filters.city)}
               disabled={loading}
             >
@@ -423,7 +430,7 @@ export default function HomePage() {
       </Card>
 
       {actionMsg && (
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--accent)] px-4 py-2.5 text-xs font-medium text-[var(--accent-foreground)]">
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--accent)] px-4 py-3 text-xs font-medium text-[var(--accent-foreground)]">
           {actionMsg}
         </div>
       )}
@@ -457,7 +464,7 @@ export default function HomePage() {
                   <X className="h-4 w-4" />
                 </Button>
               </div>
-              <CardContent className="max-h-[460px] space-y-2.5 overflow-y-auto pt-4">
+              <CardContent className="max-h-[460px] space-y-3 overflow-y-auto pt-4">
                 {selectedMenu.dishes.map((dish) => (
                   <DishCard
                     key={dish.id}

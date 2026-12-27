@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  Sparkles,
+  Bot,
   Store,
   Package,
   Users,
@@ -21,9 +22,10 @@ import { useTheme } from "@/components/layout/ThemeProvider";
 import { useAppState } from "@/components/layout/AppStateProvider";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils/cn";
+import { dietLabel } from "@/lib/format/labels";
 
 const NAV_LINKS = [
-  { href: "/genie", label: "Genie AI", icon: Sparkles },
+  { href: "/genie", label: "Genie AI", icon: Bot },
   { href: "/", label: "Restaurants", icon: Store },
   { href: "/orders", label: "Orders", icon: Package },
   { href: "/group", label: "Group Order", icon: Users },
@@ -54,13 +56,17 @@ export function Navbar() {
   return (
     <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--card)]/90 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--primary)] text-white shadow-sm">
-            <Sparkles className="h-5 w-5" />
-          </div>
+        <Link href="/" className="flex items-center gap-3">
+          <Image
+            src="/logo.png"
+            alt=""
+            width={1254}
+            height={1254}
+            className="h-10 w-auto rounded-xl"
+          />
           <div>
-            <span className="text-base font-bold tracking-tight">Twiggy</span>
-            <span className="ml-1 rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent-foreground)]">
+            <span className="text-base font-semibold">Twiggy</span>
+            <span className="ml-1 text-base font-medium text-[var(--muted-foreground)]">
               Genie
             </span>
           </div>
@@ -78,9 +84,9 @@ export function Navbar() {
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors",
+                  "flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-colors",
                   active
-                    ? "bg-[var(--accent)] text-[var(--accent-foreground)]"
+                    ? "bg-[var(--muted)]/60 text-[var(--foreground)] border-l-2 border-l-[var(--accent)] pl-2"
                     : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                 )}
               >
@@ -120,8 +126,8 @@ export function Navbar() {
             </div>
           ) : profile ? (
             <div className="hidden items-center gap-2 sm:flex">
-              <span className="rounded-lg bg-[var(--muted)] px-2.5 py-1 text-xs font-medium">
-                {profile.city} · {profile.diet}
+              <span className="rounded-lg bg-[var(--muted)] px-3 py-1 text-xs font-medium">
+                {profile.city} · {dietLabel(profile.diet)}
               </span>
               <Button
                 variant="outline"
@@ -160,6 +166,16 @@ export function Navbar() {
 
       {mobileOpen && (
         <div className="border-t border-[var(--border)] bg-[var(--card)] px-4 py-3 md:hidden">
+          <div className="mb-2 flex items-center gap-2 border-b border-[var(--border)] pb-2">
+            <Image
+              src="/logo.png"
+              alt=""
+              width={1254}
+              height={1254}
+              className="h-9 w-auto rounded-lg"
+            />
+            <span className="text-sm font-semibold">Twiggy Genie</span>
+          </div>
           <div className="flex flex-col gap-1">
             {NAV_LINKS.map((item) => {
               const Icon = item.icon;

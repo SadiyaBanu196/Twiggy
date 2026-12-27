@@ -133,7 +133,7 @@ export default function PreferencesPage() {
   if (authError) {
     return (
       <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
-        <Brain className="mx-auto h-8 w-8 text-[var(--primary)]" />
+        <Brain className="mx-auto h-8 w-8 text-[var(--muted-foreground)]" />
         <p className="text-sm text-red-700 dark:text-red-300">{authError}</p>
         <Button variant="outline" onClick={() => void refreshState()}>
           <RefreshCw className="h-4 w-4" />
@@ -146,7 +146,7 @@ export default function PreferencesPage() {
   if (!profile) {
     return (
       <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
-        <Brain className="mx-auto h-8 w-8 text-[var(--primary)]" />
+        <Brain className="mx-auto h-8 w-8 text-[var(--muted-foreground)]" />
         <p className="text-sm text-[var(--muted-foreground)]">
           Sign in to inspect, edit, or delete your Genie preference memory.
         </p>
@@ -178,7 +178,7 @@ export default function PreferencesPage() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <Brain className="h-5 w-5 text-[var(--primary)]" />
+            <Brain className="h-5 w-5 text-[var(--muted-foreground)]" />
             Genie Preference Memory
           </CardTitle>
           <p className="text-xs text-[var(--muted-foreground)]">
@@ -192,17 +192,18 @@ export default function PreferencesPage() {
               {hasHistory ? "Active" : "No placed orders yet"}
             </p>
             {prefs && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {prefs.favorite_restaurant_ids.map((id) => (
-                  <Badge key={id}>Fav Restaurant: {id}</Badge>
-                ))}
-                {prefs.frequent_dish_ids.map((id) => (
-                  <Badge key={id} variant="muted">
-                    Frequent Dish: {id}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Badge variant="muted">
+                    {prefs.favorite_restaurant_ids.length}{" "}
+                    favorite restaurant
+                    {prefs.favorite_restaurant_ids.length === 1 ? "" : "s"}
                   </Badge>
-                ))}
-              </div>
-            )}
+                  <Badge variant="muted">
+                    {prefs.frequent_dish_ids.length} frequent dish
+                    {prefs.frequent_dish_ids.length === 1 ? "" : "es"}
+                  </Badge>
+                </div>
+              )}
           </div>
 
           <form onSubmit={handleSave} className="space-y-4">

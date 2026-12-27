@@ -135,8 +135,9 @@ describe("ToolResultView", () => {
     expect(html).toContain("Paneer Dosa");
     expect(html).toContain("South Indian");
     expect(html).toContain("₹220");
-    expect(html).toContain("veg");
+    expect(html).toContain("Veg");
     expect(html).toContain("Jain");
+    expect(html).not.toContain("veg_type");
     expect(html).not.toContain("untrusted_catalog_data");
   });
 
@@ -194,7 +195,8 @@ describe("ToolResultView", () => {
       })
     );
     expect(orderHtml).toContain("Spice Route");
-    expect(orderHtml).toContain("PLACED");
+    expect(orderHtml).toContain("Placed");
+    expect(orderHtml).not.toContain("PLACED");
     expect(orderHtml).toContain("₹462");
     expect(orderHtml).not.toContain("order-123");
   });

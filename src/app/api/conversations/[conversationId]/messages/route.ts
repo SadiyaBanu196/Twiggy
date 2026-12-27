@@ -1,7 +1,7 @@
 import { authenticateRequest } from "@/lib/auth/session";
 import {
+  getConversation,
   listMessages,
-  saveMessage,
   saveMessagesBatch,
   updateConversationTimestamp,
 } from "@/lib/chat/history";
@@ -48,6 +48,7 @@ export async function POST(
         content: string;
         tool_calls?: unknown[];
         tool_results?: unknown[];
+        parts_json?: unknown[];
       }>;
     };
 
@@ -58,6 +59,14 @@ export async function POST(
       );
     }
 
+    const conversation = await getConversation(conversationId, ctx.userId);
+    if (!conversation) {
+      return new Response(JSON.stringify({ error: "Not found" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     const saved = await saveMessagesBatch(
       conversationId,
       ctx.userId,
@@ -66,6 +75,7 @@ export async function POST(
         content: m.content,
         toolCalls: m.tool_calls,
         toolResults: m.tool_results,
+        partsJson: m.parts_json,
       }))
     );
 

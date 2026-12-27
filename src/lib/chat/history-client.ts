@@ -4,7 +4,7 @@
  * Safe to import from Client Components.
  */
 
-interface Conversation {
+export interface Conversation {
   id: string;
   title: string;
   created_at: string;
@@ -52,14 +52,25 @@ export async function createConversationClient(
 
 export async function listMessagesClient(
   conversationId: string
-): Promise<StoredMessage[]> {
+): Promise<StoredMessage[] | null> {
   const res = await apiRequest(
     `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
     { cache: "no-store" }
   );
-  if (!res.ok) return [];
+  if (!res.ok) return null;
   const json = await res.json().catch(() => ({}));
   return json.messages ?? [];
+}
+
+export async function getConversationClient(
+  conversationId: string
+): Promise<Conversation | null> {
+  const res = await apiRequest(`/api/conversations/${encodeURIComponent(conversationId)}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) return null;
+  const json = await res.json().catch(() => ({}));
+  return json.conversation ?? null;
 }
 
 export async function saveMessageClient(

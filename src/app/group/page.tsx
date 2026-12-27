@@ -10,8 +10,24 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { formatInrFromPaise } from "@/lib/utils/money";
+import {
+  allergenLabel,
+  dietLabel,
+  groupRoleLabel,
+} from "@/lib/format/labels";
 import type { GroupOrderView } from "@/lib/group-orders/group-order-service";
 import type { SearchRestaurantResult } from "@/lib/commerce/restaurant-service";
+
+const GROUP_STATUS_LABELS: Record<string, string> = {
+  OPEN: "Open",
+  LOCKED: "Locked",
+  PLACED: "Placed",
+  CANCELLED: "Cancelled",
+};
+
+function groupStatusLabel(status: string): string {
+  return GROUP_STATUS_LABELS[status] ?? status;
+}
 
 function GroupOrdersContent() {
   const searchParams = useSearchParams();
@@ -384,13 +400,13 @@ function GroupOrdersContent() {
                   }}
                   className={`w-full cursor-pointer rounded-xl border p-3 text-left text-xs transition-colors ${
                     selectedGroup?.id === g.id
-                      ? "border-[var(--primary)] bg-[var(--accent)]"
-                      : "border-[var(--border)] hover:bg-[var(--muted)]"
+                    ? "border-[var(--primary)] bg-[var(--muted)]/60"
+                    : "border-[var(--border)] hover:bg-[var(--muted)]"
                   }`}
                 >
                   <div className="flex items-center justify-between font-semibold">
                     <span>{g.title}</span>
-                    <Badge>{g.status}</Badge>
+                    <Badge>{groupStatusLabel(g.status)}</Badge>
                   </div>
                   <p className="mt-1 text-[var(--muted-foreground)]">
                     {g.city} · {g.members.length} member(s) ·{" "}
@@ -413,7 +429,7 @@ function GroupOrdersContent() {
                     Blocked Allergens:{" "}
                     <strong>
                       {selectedGroup.combined_allergens.length > 0
-                        ? selectedGroup.combined_allergens.join(", ")
+                        ? selectedGroup.combined_allergens.map(allergenLabel).join(", ")
                         : "none"}
                     </strong>
                   </p>
@@ -427,8 +443,10 @@ function GroupOrdersContent() {
                 <div className="flex flex-wrap gap-2">
                   {selectedGroup.members.map((m) => (
                     <Badge key={m.user_id} variant="muted">
-                      {m.name} ({m.role}) · {m.diet}
-                      {m.allergens.length > 0 ? ` · no ${m.allergens.join("/")}` : ""}
+                      {m.name} · {groupRoleLabel(m.role)} · {dietLabel(m.diet)}
+                      {m.allergens.length > 0
+                        ? ` · no ${m.allergens.map(allergenLabel).join(", ")}`
+                        : ""}
                     </Badge>
                   ))}
                 </div>
@@ -452,7 +470,7 @@ function GroupOrdersContent() {
                       </div>
                     ))
                   )}
-                  <div className="flex justify-between border-t border-[var(--border)] pt-2 text-sm font-bold">
+                  <div className="flex justify-between border-t border-[var(--border)] pt-2 text-sm font-semibold">
                     <span>Combined Total (incl. fee &amp; GST)</span>
                     <span>{formatInrFromPaise(selectedGroup.total_paise)}</span>
                   </div>
@@ -540,7 +558,7 @@ function GroupOrdersContent() {
                               className="flex items-center justify-between gap-2"
                             >
                               <span className="truncate">
-                                {d.name} (₹{d.price_rupees})
+                                {d.name} ({formatInrFromPaise(Math.round(d.price_rupees * 100))})
                               </span>
                               <Button
                                 size="sm"

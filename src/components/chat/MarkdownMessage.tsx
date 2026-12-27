@@ -146,7 +146,7 @@ function renderTable(
                 key={`${key}-h${colIdx}`}
                 scope="col"
                 style={{ textAlign: alignments[colIdx] ?? "left" }}
-                className="whitespace-nowrap border-b border-[var(--border)] px-2.5 py-2 font-semibold"
+                className="whitespace-nowrap border-b border-[var(--border)] px-3 py-2 font-semibold"
               >
                 {renderInline(header, `${key}-h${colIdx}`)}
               </th>
@@ -163,7 +163,7 @@ function renderTable(
                 <td
                   key={`${key}-r${rowIdx}c${colIdx}`}
                   style={{ textAlign: alignments[colIdx] ?? "left" }}
-                  className="max-w-[18rem] whitespace-normal break-words px-2.5 py-2 align-top"
+                  className="max-w-[18rem] whitespace-normal break-words px-3 py-2 align-top"
                 >
                   {renderInline(row[colIdx] ?? "", `${key}-r${rowIdx}c${colIdx}`)}
                 </td>
@@ -240,8 +240,8 @@ function renderMarkdownBlocks(source: string): React.ReactNode[] {
         level <= 2
           ? "mt-3 mb-1 text-base font-semibold first:mt-0"
           : level === 3
-            ? "mt-2.5 mb-1 text-sm font-semibold first:mt-0"
-            : "mt-2 mb-1 text-xs font-semibold uppercase tracking-wide first:mt-0";
+            ? "mt-3 mb-1 text-sm font-semibold first:mt-0"
+            : "mt-2 mb-1 text-xs font-semibold first:mt-0";
       blocks.push(
         React.createElement(
           `h${level}`,
@@ -359,7 +359,7 @@ function renderMarkdownBlocks(source: string): React.ReactNode[] {
       i += 1;
     }
     blocks.push(
-      <p key={key} className="my-1.5 leading-relaxed first:mt-0 last:mb-0">
+      <p key={key} className="my-2 leading-relaxed first:mt-0 last:mb-0">
         {renderParagraphLines(paragraphLines, key)}
       </p>
     );

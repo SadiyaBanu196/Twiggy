@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { saveProfileAndRefreshCart } from "@/lib/profile/profile-save";
+import { allergenLabel, dietLabel } from "@/lib/format/labels";
 import type { DietType } from "@/types";
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"];
@@ -189,7 +190,7 @@ export default function ProfilePage() {
               </div>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <label className="text-xs font-medium">Blocked Allergens</label>
               <div className="flex flex-wrap gap-2">
                 {ALLERGENS.map((a) => (
@@ -197,13 +198,13 @@ export default function ProfilePage() {
                     key={a}
                     type="button"
                     onClick={() => toggleAllergen(a)}
-                    className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-medium ${
+                    className={`cursor-pointer rounded-lg border px-3 py-1 text-xs font-medium ${
                       allergens.includes(a)
                         ? "border-red-500 bg-red-500/15 text-red-700 dark:text-red-300"
                         : "border-[var(--border)] bg-[var(--muted)]/40"
                     }`}
                   >
-                    {a}
+                    {allergenLabel(a)}
                   </button>
                 ))}
               </div>
@@ -211,7 +212,7 @@ export default function ProfilePage() {
 
             {msg && (
               <p
-                className={`rounded-xl p-2.5 text-xs ${
+                className={`rounded-xl p-3 text-xs ${
                   msgIsError
                     ? "bg-red-500/10 text-red-700 dark:text-red-300"
                     : "bg-[var(--muted)]"
@@ -232,7 +233,7 @@ export default function ProfilePage() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <KeyRound className="h-4 w-4 text-[var(--primary)]" />
+            <KeyRound className="h-4 w-4 text-[var(--muted-foreground)]" />
             Remote MCP Access
           </CardTitle>
           <p className="text-xs text-[var(--muted-foreground)]">
@@ -249,7 +250,7 @@ export default function ProfilePage() {
             {tokenLoading ? "Generating..." : "Generate MCP Bearer Token"}
           </Button>
           {tokenError && (
-            <p className="rounded-xl bg-red-500/10 p-2.5 text-xs text-red-700 dark:text-red-300">
+            <p className="rounded-xl bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
               {tokenError}
             </p>
           )}

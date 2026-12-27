@@ -198,6 +198,38 @@ describe("Chat history service", () => {
     expect(result).toHaveLength(2);
   });
 
+  it("saveMessagesBatch persists parts_json", async () => {
+    const chain: any = {
+      select: () => chain,
+      order: async () => ({ data: [], error: null }),
+    };
+    const insert = vi.fn(() => chain);
+    chain.insert = insert;
+    mockFrom.mockReturnValue(chain);
+
+    const parts = [{ type: "text", text: "hi" }];
+    await saveMessagesBatch(conversationId, userId, [
+      {
+        role: "assistant",
+        content: "hi",
+        toolCalls: [{ toolCallId: "c1" }],
+        partsJson: parts,
+      },
+    ]);
+
+    expect(insert).toHaveBeenCalledWith([
+      expect.objectContaining({
+        conversation_id: conversationId,
+        user_id: userId,
+        role: "assistant",
+        content: "hi",
+        tool_calls: [{ toolCallId: "c1" }],
+        tool_results: [],
+        parts_json: parts,
+      }),
+    ]);
+  });
+
   it("updateConversationTitle updates the title", async () => {
     mockFrom.mockReturnValue(
       buildChain({

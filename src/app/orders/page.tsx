@@ -85,7 +85,7 @@ export default function OrdersPage() {
   if (authError) {
     return (
       <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
-        <Package className="mx-auto h-8 w-8 text-[var(--primary)]" />
+        <Package className="mx-auto h-8 w-8 text-[var(--muted-foreground)]" />
         <p className="text-sm text-red-700 dark:text-red-300">{authError}</p>
         <Button variant="outline" onClick={() => void refreshState()}>
           <RefreshCw className="h-4 w-4" />
@@ -98,7 +98,7 @@ export default function OrdersPage() {
   if (!profile) {
     return (
       <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
-        <Package className="mx-auto h-8 w-8 text-[var(--primary)]" />
+        <Package className="mx-auto h-8 w-8 text-[var(--muted-foreground)]" />
         <p className="text-sm text-[var(--muted-foreground)]">
           Sign in to view your order history and live SSE delivery tracking.
         </p>
@@ -133,7 +133,7 @@ export default function OrdersPage() {
     <div className="mx-auto max-w-3xl space-y-5">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Orders &amp; Live Tracking</h1>
+          <h1 className="text-2xl font-semibold">Orders &amp; Live Tracking</h1>
           <p className="text-xs text-[var(--muted-foreground)]">
             Real-time SSE progression continues automatically even if you leave and return.
           </p>

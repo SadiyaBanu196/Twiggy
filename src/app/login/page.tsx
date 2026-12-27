@@ -2,8 +2,8 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { Sparkles } from "lucide-react";
 import { useAppState } from "@/components/layout/AppStateProvider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,8 +42,14 @@ export default function LoginPage() {
     <div className="mx-auto max-w-md py-10">
       <Card>
         <CardHeader className="text-center">
-          <div className="mx-auto mb-2 flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--primary)] text-white">
-            <Sparkles className="h-5 w-5" />
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center">
+            <Image
+              src="/logo.png"
+              alt=""
+              width={1254}
+              height={1254}
+              className="h-12 w-auto"
+            />
           </div>
           <CardTitle className="text-xl">Sign in to Twiggy Genie</CardTitle>
           <p className="text-xs text-[var(--muted-foreground)]">
@@ -52,7 +58,7 @@ export default function LoginPage() {
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <label className="text-xs font-medium">Email</label>
               <Input
                 type="email"
@@ -62,7 +68,7 @@ export default function LoginPage() {
                 placeholder="you@example.com"
               />
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <label className="text-xs font-medium">Password</label>
               <Input
                 type="password"
@@ -73,7 +79,7 @@ export default function LoginPage() {
               />
             </div>
             {error && (
-              <p className="rounded-xl bg-red-500/10 p-2.5 text-xs text-red-700 dark:text-red-300">
+              <p className="rounded-xl bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
                 {error}
               </p>
             )}

@@ -23,6 +23,19 @@ const STEPS: Array<{ status: OrderStatus; label: string; icon: React.ComponentTy
   { status: "DELIVERED", label: "Delivered", icon: CheckCircle2 },
 ];
 
+const STATUS_LABELS: Partial<Record<OrderStatus, string>> = {
+  PLACED: "Placed",
+  ACCEPTED: "Accepted",
+  PREPARING: "Preparing",
+  OUT_FOR_DELIVERY: "Out for Delivery",
+  DELIVERED: "Delivered",
+  CANCELLED: "Cancelled",
+};
+
+function statusLabel(status: OrderStatus): string {
+  return STATUS_LABELS[status] ?? status;
+}
+
 export function OrderTracker({
   initialOrder,
   highlighted = false,
@@ -134,7 +147,7 @@ export function OrderTracker({
             </Badge>
           )}
           <Badge variant={order.status === "CANCELLED" ? "danger" : "default"}>
-            {order.status}
+            {statusLabel(order.status)}
           </Badge>
         </div>
       </CardHeader>
@@ -146,14 +159,14 @@ export function OrderTracker({
             This order was cancelled.
           </div>
         ) : (
-          <div className="grid grid-cols-5 gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
             {STEPS.map((step, idx) => {
               const Icon = step.icon;
               const reached = currentIdx >= idx;
               return (
                 <div
                   key={step.status}
-                  className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-center text-[11px] ${
+                  className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-center text-xs ${
                     reached
                       ? "border-[var(--primary)] bg-[var(--accent)] text-[var(--accent-foreground)] font-semibold"
                       : "border-[var(--border)] text-[var(--muted-foreground)]"
@@ -177,7 +190,7 @@ export function OrderTracker({
                 <span>{formatInrFromPaise(item.line_total_paise)}</span>
               </div>
             ))}
-            <div className="flex justify-between border-t border-[var(--border)] pt-1.5 font-bold">
+            <div className="flex justify-between border-t border-[var(--border)] pt-2 font-semibold">
               <span>Total Paid</span>
               <span>{formatInrFromPaise(order.total_paise)}</span>
             </div>
@@ -185,11 +198,11 @@ export function OrderTracker({
         )}
 
         {order.history && order.history.length > 0 && (
-          <div className="space-y-1 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--muted-foreground)]">
+          <div className="space-y-1 border-t border-[var(--border)] pt-2 text-xs text-[var(--muted-foreground)]">
             {order.history.map((h) => (
               <div key={h.id} className="flex justify-between gap-2">
                 <span>
-                  <strong>{h.status}</strong> — {h.note}
+                  <strong>{statusLabel(h.status)}</strong> — {h.note}
                 </span>
                 <span className="shrink-0">
                   {new Date(h.created_at).toLocaleTimeString()}
@@ -200,7 +213,7 @@ export function OrderTracker({
         )}
 
         {cancelError && (
-          <p className="rounded-xl bg-red-500/10 p-2.5 text-xs text-red-700 dark:text-red-300">
+          <p className="rounded-xl bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
             {cancelError}
           </p>
         )}

@@ -226,7 +226,7 @@ export function CartPanel({
           <CardTitle>
             Live Cart
             {loading && displayedCart && (
-              <span className="ml-2 text-[11px] font-normal text-[var(--muted-foreground)]">
+              <span className="ml-2 text-xs font-normal text-[var(--muted-foreground)]">
                 Syncing...
               </span>
             )}
@@ -257,7 +257,7 @@ export function CartPanel({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 shrink-0 px-2 text-xs"
+                className="shrink-0 px-2 text-xs"
                 disabled={busy || loading}
                 onClick={() => void onCartUpdated()}
               >
@@ -296,7 +296,7 @@ export function CartPanel({
               </div>
             )}
 
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {displayedCart.items.map((item) => (
                 <div
                   key={item.id}
@@ -308,15 +308,15 @@ export function CartPanel({
                       {formatInrFromPaise(item.unit_price_paise)} each
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
                     <Button
                       size="icon"
                       variant="outline"
-                      className="h-7 w-7"
+                      className="h-9 w-9"
                       disabled={busy}
                       onClick={() => updateQty(item.dish_id, item.quantity - 1)}
                     >
-                      <Minus className="h-3 w-3" />
+                      <Minus className="h-4 w-4" />
                     </Button>
                     <span className="w-5 text-center text-xs font-semibold">
                       {item.quantity}
@@ -324,18 +324,18 @@ export function CartPanel({
                     <Button
                       size="icon"
                       variant="outline"
-                      className="h-7 w-7"
+                      className="h-9 w-9"
                       disabled={busy}
                       onClick={() => updateQty(item.dish_id, item.quantity + 1)}
                     >
-                      <Plus className="h-3 w-3" />
+                      <Plus className="h-4 w-4" />
                     </Button>
                   </div>
                 </div>
               ))}
             </div>
 
-            <div className="space-y-1.5 border-t border-[var(--border)] pt-3 text-xs">
+            <div className="space-y-2 border-t border-[var(--border)] pt-3 text-xs">
               <div className="flex justify-between text-[var(--muted-foreground)]">
                 <span>Subtotal</span>
                 <span>{formatInrFromPaise(displayedCart.subtotal_paise)}</span>
@@ -348,7 +348,7 @@ export function CartPanel({
                 <span>Taxes (5% GST)</span>
                 <span>{formatInrFromPaise(displayedCart.tax_paise)}</span>
               </div>
-              <div className="flex justify-between border-t border-[var(--border)] pt-2 text-sm font-bold">
+              <div className="flex justify-between border-t border-[var(--border)] pt-2 text-sm font-semibold">
                 <span>Total</span>
                 <span>{formatInrFromPaise(displayedCart.total_paise)}</span>
               </div>
@@ -369,7 +369,7 @@ export function CartPanel({
                   <CheckCircle2 className="h-4 w-4" />
                   Safety Verified · Preview Ready
                 </div>
-                <p className="text-[11px] text-[var(--muted-foreground)]">
+                <p className="text-xs text-[var(--muted-foreground)]">
                   Confirmation ID:{" "}
                   <code className="rounded bg-[var(--muted)] px-1 py-0.5">
                     {preview.confirmation_id.slice(0, 14)}...
