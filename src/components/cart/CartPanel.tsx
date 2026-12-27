@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ShoppingBag,
@@ -18,18 +18,122 @@ import { Badge } from "@/components/ui/badge";
 import { formatInrFromPaise } from "@/lib/utils/money";
 import type { CartView, OrderPreviewResult } from "@/types";
 
+export function cartSnapshotKey(cart: CartView | null): string {
+  if (!cart) return "null";
+  return JSON.stringify({
+    id: cart.id,
+    user_id: cart.user_id,
+    version: cart.version,
+    restaurant_id: cart.restaurant?.id ?? null,
+    items: cart.items.map((item) => ({
+      id: item.id,
+      dish_id: item.dish_id,
+      quantity: item.quantity,
+      unit_price_paise: item.unit_price_paise,
+      line_total_paise: item.line_total_paise,
+    })),
+    subtotal_paise: cart.subtotal_paise,
+    delivery_fee_paise: cart.delivery_fee_paise,
+    tax_paise: cart.tax_paise,
+    total_paise: cart.total_paise,
+    eta_minutes: cart.eta_minutes,
+    distance_km: cart.distance_km,
+  });
+}
+
+export function getDisplayedCart(
+  cart: CartView | null,
+  preview: OrderPreviewResult | null
+): CartView | null {
+  return preview?.cart ?? cart;
+}
+
+export function getPreviewConfirmTotalPaise(
+  cart: CartView | null,
+  preview: OrderPreviewResult | null
+): number {
+  return preview?.cart?.total_paise ?? cart?.total_paise ?? 0;
+}
+
+export function shouldInvalidatePreviewOnCartChange(input: {
+  previousCartKey: string;
+  nextCartKey: string;
+  expectedPreviewCartKey: string | null;
+}): boolean {
+  if (input.nextCartKey === input.previousCartKey) return false;
+  if (
+    input.expectedPreviewCartKey !== null &&
+    input.nextCartKey === input.expectedPreviewCartKey
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export async function requestOrderPreview(
+  fetchImpl: typeof fetch = fetch
+): Promise<OrderPreviewResult> {
+  const res = await fetchImpl("/api/orders/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.message || "Preview blocked by safety check");
+  return json as OrderPreviewResult;
+}
+
 export function CartPanel({
   cart,
+  loading = false,
+  error = null,
   onCartUpdated,
 }: {
   cart: CartView | null;
-  onCartUpdated: () => Promise<void> | void;
+  loading?: boolean;
+  error?: string | null;
+  onCartUpdated: (cart?: CartView | null) => Promise<void> | void;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<OrderPreviewResult | null>(null);
   const [highValueAck, setHighValueAck] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const cartKey = cartSnapshotKey(cart);
+  const previousCartKeyRef = useRef(cartKey);
+  const expectedPreviewCartKeyRef = useRef<string | null>(null);
+  const displayedCart = getDisplayedCart(cart, preview);
+  const previewConfirmTotalPaise = getPreviewConfirmTotalPaise(cart, preview);
+
+  // A confirmation is bound to the cart it was previewed against. Clear it
+  // whenever the cart changes externally (Genie tools, another tab, refresh,
+  // profile updates, etc.), but keep the preview when its own authoritative
+  // server cart is written back into shared state.
+  useEffect(() => {
+    const previousCartKey = previousCartKeyRef.current;
+    previousCartKeyRef.current = cartKey;
+
+    if (
+      shouldInvalidatePreviewOnCartChange({
+        previousCartKey,
+        nextCartKey: cartKey,
+        expectedPreviewCartKey: expectedPreviewCartKeyRef.current,
+      })
+    ) {
+      expectedPreviewCartKeyRef.current = null;
+      setPreview(null);
+      setHighValueAck(false);
+      setErrorMsg(null);
+      return;
+    }
+
+    if (
+      expectedPreviewCartKeyRef.current !== null &&
+      cartKey === expectedPreviewCartKeyRef.current
+    ) {
+      expectedPreviewCartKeyRef.current = null;
+    }
+  }, [cartKey]);
 
   const updateQty = async (dishId: string, quantity: number) => {
     setBusy(true);
@@ -41,9 +145,9 @@ export function CartPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ dish_id: dishId, quantity }),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.message || "Failed updating cart");
-      await onCartUpdated();
+      await onCartUpdated(json.cart ?? null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed updating cart");
     } finally {
@@ -55,9 +159,14 @@ export function CartPanel({
     setBusy(true);
     setErrorMsg(null);
     setPreview(null);
+    setHighValueAck(false);
     try {
-      await fetch("/api/cart", { method: "DELETE" });
-      await onCartUpdated();
+      const res = await fetch("/api/cart", { method: "DELETE" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Failed clearing cart");
+      await onCartUpdated(json.cart ?? null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed clearing cart");
     } finally {
       setBusy(false);
     }
@@ -67,15 +176,16 @@ export function CartPanel({
     setBusy(true);
     setErrorMsg(null);
     try {
-      const res = await fetch("/api/orders/preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.message || "Preview blocked by safety check");
-      setPreview(json);
+      const previewResult = await requestOrderPreview();
+      const serverCart = previewResult.cart ?? null;
+      if (serverCart) {
+        expectedPreviewCartKeyRef.current = cartSnapshotKey(serverCart);
+      }
+      setPreview(previewResult);
       setHighValueAck(false);
+      if (serverCart) {
+        await onCartUpdated(serverCart);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Preview failed");
     } finally {
@@ -113,9 +223,16 @@ export function CartPanel({
       <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-[var(--border)] pb-3">
         <div className="flex items-center gap-2">
           <ShoppingBag className="h-5 w-5 text-[var(--primary)]" />
-          <CardTitle>Live Cart</CardTitle>
+          <CardTitle>
+            Live Cart
+            {loading && displayedCart && (
+              <span className="ml-2 text-[11px] font-normal text-[var(--muted-foreground)]">
+                Syncing...
+              </span>
+            )}
+          </CardTitle>
         </div>
-        {cart && cart.items.length > 0 && (
+        {displayedCart && displayedCart.items.length > 0 && (
           <Button
             variant="ghost"
             size="sm"
@@ -130,31 +247,57 @@ export function CartPanel({
       </CardHeader>
 
       <CardContent className="space-y-4 pt-4">
-        {!cart || cart.items.length === 0 ? (
+        {(errorMsg || error) && (
+          <div className="flex items-start justify-between gap-2 rounded-xl bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
+            <span className="flex min-w-0 items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="break-words">{errorMsg || error}</span>
+            </span>
+            {error && !errorMsg && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 shrink-0 px-2 text-xs"
+                disabled={busy || loading}
+                onClick={() => void onCartUpdated()}
+              >
+                Retry
+              </Button>
+            )}
+          </div>
+        )}
+
+        {loading && !displayedCart ? (
+          <div className="space-y-3" aria-label="Loading cart">
+            <div className="h-12 animate-pulse rounded-xl bg-[var(--muted)]" />
+            <div className="h-16 animate-pulse rounded-xl bg-[var(--muted)]" />
+            <div className="h-9 animate-pulse rounded-xl bg-[var(--muted)]" />
+          </div>
+        ) : !displayedCart || displayedCart.items.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[var(--border)] p-6 text-center text-sm text-[var(--muted-foreground)]">
             Your cart is empty. Ask Genie or add safe dishes from any menu.
           </div>
         ) : (
           <>
-            {cart.restaurant && (
+            {displayedCart.restaurant && (
               <div className="flex items-center justify-between rounded-xl bg-[var(--muted)] px-3 py-2 text-xs">
                 <div>
-                  <p className="font-semibold">{cart.restaurant.name}</p>
+                  <p className="font-semibold">{displayedCart.restaurant.name}</p>
                   <p className="text-[var(--muted-foreground)]">
-                    {cart.restaurant.city} · {cart.restaurant.cuisine}
+                    {displayedCart.restaurant.city} · {displayedCart.restaurant.cuisine}
                   </p>
                 </div>
-                {cart.eta_minutes && (
+                {displayedCart.eta_minutes && (
                   <Badge>
                     <Clock className="h-3 w-3" />
-                    {cart.eta_minutes}m
+                    {displayedCart.eta_minutes}m
                   </Badge>
                 )}
               </div>
             )}
 
             <div className="space-y-2.5">
-              {cart.items.map((item) => (
+              {displayedCart.items.map((item) => (
                 <div
                   key={item.id}
                   className="flex items-center justify-between gap-2 text-sm"
@@ -195,28 +338,21 @@ export function CartPanel({
             <div className="space-y-1.5 border-t border-[var(--border)] pt-3 text-xs">
               <div className="flex justify-between text-[var(--muted-foreground)]">
                 <span>Subtotal</span>
-                <span>{formatInrFromPaise(cart.subtotal_paise)}</span>
+                <span>{formatInrFromPaise(displayedCart.subtotal_paise)}</span>
               </div>
               <div className="flex justify-between text-[var(--muted-foreground)]">
-                <span>Delivery fee ({cart.distance_km ?? 0} km)</span>
-                <span>{formatInrFromPaise(cart.delivery_fee_paise)}</span>
+                <span>Delivery fee ({displayedCart.distance_km ?? 0} km)</span>
+                <span>{formatInrFromPaise(displayedCart.delivery_fee_paise)}</span>
               </div>
               <div className="flex justify-between text-[var(--muted-foreground)]">
                 <span>Taxes (5% GST)</span>
-                <span>{formatInrFromPaise(cart.tax_paise)}</span>
+                <span>{formatInrFromPaise(displayedCart.tax_paise)}</span>
               </div>
               <div className="flex justify-between border-t border-[var(--border)] pt-2 text-sm font-bold">
                 <span>Total</span>
-                <span>{formatInrFromPaise(cart.total_paise)}</span>
+                <span>{formatInrFromPaise(displayedCart.total_paise)}</span>
               </div>
             </div>
-
-            {errorMsg && (
-              <div className="flex items-start gap-2 rounded-xl bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
 
             {!preview ? (
               <Button
@@ -261,7 +397,7 @@ export function CartPanel({
                   }
                   onClick={handlePlaceOrder}
                 >
-                  Confirm & Place Order ({formatInrFromPaise(cart.total_paise)})
+                  Confirm & Place Order ({formatInrFromPaise(previewConfirmTotalPaise)})
                 </Button>
               </div>
             )}

@@ -3,7 +3,8 @@
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
-import { Users, Copy, Check, ShieldAlert, Plus } from "lucide-react";
+import { Users, Copy, Check, ShieldAlert, Plus, RefreshCw } from "lucide-react";
+import { useAppState } from "@/components/layout/AppStateProvider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -11,150 +12,236 @@ import { Badge } from "@/components/ui/badge";
 import { formatInrFromPaise } from "@/lib/utils/money";
 import type { GroupOrderView } from "@/lib/group-orders/group-order-service";
 import type { SearchRestaurantResult } from "@/lib/commerce/restaurant-service";
-import type { UserProfile } from "@/types";
 
 function GroupOrdersContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const inviteParam = searchParams.get("invite") ?? "";
+  const { profile, authLoading, authError, refreshState } = useAppState();
 
-  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [groups, setGroups] = useState<GroupOrderView[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<GroupOrderView | null>(null);
+  const [loadingGroups, setLoadingGroups] = useState(true);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
   const [title, setTitle] = useState("Team Lunch");
   const [budget, setBudget] = useState("1500");
   const [inviteInput, setInviteInput] = useState(inviteParam);
   const [dishSearch, setDishSearch] = useState<SearchRestaurantResult[]>([]);
+  const [dishSearchLoading, setDishSearchLoading] = useState(false);
+  const [dishSearchError, setDishSearchError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [previewConfId, setPreviewConfId] = useState<string | null>(null);
   const [highValueAck, setHighValueAck] = useState(false);
   const [requiresHighValue, setRequiresHighValue] = useState(false);
 
-  const loadGroups = useCallback(async () => {
-    const pRes = await fetch("/api/profile");
-    if (!pRes.ok) {
-      setProfile(null);
-      return;
-    }
-    const pJson = await pRes.json();
-    setProfile(pJson.profile);
-
-    const gRes = await fetch("/api/group-orders");
-    if (gRes.ok) {
-      const gJson = await gRes.json();
-      const list = (gJson.group_orders ?? []) as GroupOrderView[];
-      setGroups(list);
-      if (list.length > 0 && !selectedGroup) {
-        setSelectedGroup(list[0]);
-      } else if (selectedGroup) {
-        const refreshed = list.find((g) => g.id === selectedGroup.id);
-        if (refreshed) setSelectedGroup(refreshed);
-      }
-    }
-  }, [selectedGroup]);
-
-  useEffect(() => {
-    void loadGroups();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const applyGroupUpdate = useCallback((group: GroupOrderView) => {
+    setGroups((prev) => {
+      const idx = prev.findIndex((g) => g.id === group.id);
+      if (idx === -1) return [group, ...prev];
+      const next = [...prev];
+      next[idx] = group;
+      return next;
+    });
+    setSelectedGroup(group);
   }, []);
 
+  const loadGroups = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoadingGroups(true);
+      setGroupsError(null);
+      try {
+        const res = await fetch("/api/group-orders", {
+          cache: "no-store",
+          signal,
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          await refreshState();
+          return;
+        }
+        if (!res.ok) throw new Error(json.message || "Failed loading group orders");
+        const list = (json.group_orders ?? []) as GroupOrderView[];
+        setGroups(list);
+        setSelectedGroup((prev) => {
+          if (!prev) return list[0] ?? null;
+          return list.find((g) => g.id === prev.id) ?? prev;
+        });
+      } catch (err) {
+        if (signal?.aborted) return;
+        setGroupsError(err instanceof Error ? err.message : "Failed loading group orders");
+      } finally {
+        if (!signal?.aborted) setLoadingGroups(false);
+      }
+    },
+    [refreshState]
+  );
+
   useEffect(() => {
-    if (selectedGroup) {
-      fetch(
-        `/api/restaurants?city=${encodeURIComponent(selectedGroup.city)}&limit=6`
-      )
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => setDishSearch(data?.restaurants ?? []));
+    if (authLoading) return;
+    if (!profile) {
+      setGroups([]);
+      setSelectedGroup(null);
+      setLoadingGroups(false);
+      setGroupsError(null);
+      return;
     }
+    const controller = new AbortController();
+    void loadGroups(controller.signal);
+    return () => controller.abort();
+  }, [authLoading, profile?.id, loadGroups]);
+
+  useEffect(() => {
+    if (!selectedGroup) {
+      setDishSearch([]);
+      setDishSearchLoading(false);
+      setDishSearchError(null);
+      return;
+    }
+    const controller = new AbortController();
+    setDishSearchLoading(true);
+    setDishSearchError(null);
+    setDishSearch([]);
+    fetch(
+      `/api/restaurants?city=${encodeURIComponent(selectedGroup.city)}&limit=6`,
+      { cache: "no-store", signal: controller.signal }
+    )
+      .then(async (r) => {
+        const json = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(json.message || "Failed loading group dishes");
+        return json as { restaurants?: SearchRestaurantResult[] };
+      })
+      .then((data) => {
+        setDishSearch(data.restaurants ?? []);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setDishSearchError(err instanceof Error ? err.message : "Failed loading group dishes");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setDishSearchLoading(false);
+      });
+    return () => controller.abort();
   }, [selectedGroup?.id, selectedGroup?.city]);
+
+  // Confirmations are bound to a group cart version; clear on group change/update.
+  useEffect(() => {
+    setPreviewConfId(null);
+    setHighValueAck(false);
+    setRequiresHighValue(false);
+  }, [selectedGroup?.id, selectedGroup?.version]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyAction) return;
+    setBusyAction("create");
     setMsg(null);
-    const res = await fetch("/api/group-orders", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title,
-        budget_rupees: budget ? Number(budget) : undefined,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setMsg(json.message || "Failed creating group");
-      return;
+    try {
+      const res = await fetch("/api/group-orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          budget_rupees: budget ? Number(budget) : undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Failed creating group");
+      applyGroupUpdate(json.group_order as GroupOrderView);
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Failed creating group");
+    } finally {
+      setBusyAction(null);
     }
-    setSelectedGroup(json.group_order);
-    await loadGroups();
   };
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyAction) return;
+    setBusyAction("join");
     setMsg(null);
-    const res = await fetch("/api/group-orders/join", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ invite_code: inviteInput.trim() }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setMsg(json.message || "Failed joining group");
-      return;
+    try {
+      const res = await fetch("/api/group-orders/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invite_code: inviteInput.trim() }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Failed joining group");
+      applyGroupUpdate(json.group_order as GroupOrderView);
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Failed joining group");
+    } finally {
+      setBusyAction(null);
     }
-    setSelectedGroup(json.group_order);
-    await loadGroups();
   };
 
   const handleAddItem = async (dishId: string) => {
-    if (!selectedGroup) return;
+    if (!selectedGroup || busyAction) return;
+    setBusyAction(`add:${dishId}`);
     setMsg(null);
     setPreviewConfId(null);
-    const res = await fetch(`/api/group-orders/${selectedGroup.id}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dish_id: dishId, quantity: 1 }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setMsg(json.message || "Blocked by group safety rule");
-      return;
+    try {
+      const res = await fetch(`/api/group-orders/${selectedGroup.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dish_id: dishId, quantity: 1 }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Blocked by group safety rule");
+      applyGroupUpdate(json.group_order as GroupOrderView);
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Blocked by group safety rule");
+    } finally {
+      setBusyAction(null);
     }
-    setSelectedGroup(json.group_order);
-    await loadGroups();
   };
 
   const handlePreviewGroup = async () => {
-    if (!selectedGroup) return;
+    if (!selectedGroup || busyAction) return;
+    setBusyAction("preview");
     setMsg(null);
-    const res = await fetch(`/api/group-orders/${selectedGroup.id}/preview`, {
-      method: "POST",
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setMsg(json.message || "Preview failed");
-      return;
+    try {
+      const res = await fetch(`/api/group-orders/${selectedGroup.id}/preview`, {
+        method: "POST",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Preview failed");
+      setPreviewConfId(json.confirmation_id);
+      setRequiresHighValue(Boolean(json.requires_high_value_ack));
+      setHighValueAck(false);
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Preview failed");
+    } finally {
+      setBusyAction(null);
     }
-    setPreviewConfId(json.confirmation_id);
-    setRequiresHighValue(Boolean(json.requires_high_value_ack));
   };
 
   const handlePlaceGroup = async () => {
-    if (!selectedGroup || !previewConfId) return;
-    const res = await fetch(`/api/group-orders/${selectedGroup.id}/place`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        confirmation_id: previewConfId,
-        high_value_confirmed: highValueAck,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setMsg(json.message || "Placement failed");
-      return;
+    if (!selectedGroup || !previewConfId || busyAction) return;
+    setBusyAction("place");
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/group-orders/${selectedGroup.id}/place`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          confirmation_id: previewConfId,
+          high_value_confirmed: highValueAck,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Placement failed");
+      const placedId = Array.isArray(json.order)
+        ? json.order[0]?.order_id
+        : json.order?.order_id ?? json.order?.id;
+      router.push(placedId ? `/orders?highlight=${encodeURIComponent(placedId)}` : "/orders");
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Placement failed");
+    } finally {
+      setBusyAction(null);
     }
-    router.push("/orders");
   };
 
   const copyShareUrl = () => {
@@ -164,6 +251,27 @@ function GroupOrdersContent() {
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+
+  if (authLoading) {
+    return (
+      <p className="py-10 text-center text-sm text-[var(--muted-foreground)]">
+        Loading group orders...
+      </p>
+    );
+  }
+
+  if (authError) {
+    return (
+      <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
+        <Users className="mx-auto h-8 w-8 text-[var(--primary)]" />
+        <p className="text-sm text-red-700 dark:text-red-300">{authError}</p>
+        <Button variant="outline" onClick={() => void refreshState()}>
+          <RefreshCw className="h-4 w-4" />
+          Retry
+        </Button>
+      </Card>
+    );
+  }
 
   if (!profile) {
     return (
@@ -175,6 +283,26 @@ function GroupOrdersContent() {
         <Link href="/login">
           <Button>Sign in</Button>
         </Link>
+      </Card>
+    );
+  }
+
+  if (loadingGroups && groups.length === 0) {
+    return (
+      <p className="py-10 text-center text-sm text-[var(--muted-foreground)]">
+        Loading group orders...
+      </p>
+    );
+  }
+
+  if (groupsError && groups.length === 0) {
+    return (
+      <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
+        <p className="text-sm text-red-700 dark:text-red-300">{groupsError}</p>
+        <Button variant="outline" onClick={() => void loadGroups()}>
+          <RefreshCw className="h-4 w-4" />
+          Retry
+        </Button>
       </Card>
     );
   }
@@ -201,9 +329,9 @@ function GroupOrdersContent() {
                 placeholder="Budget ₹"
                 className="w-28"
               />
-              <Button type="submit">
+              <Button type="submit" disabled={Boolean(busyAction)}>
                 <Plus className="h-4 w-4" />
-                Create
+                {busyAction === "create" ? "Creating..." : "Create"}
               </Button>
             </form>
           </CardContent>
@@ -220,8 +348,8 @@ function GroupOrdersContent() {
                 onChange={(e) => setInviteInput(e.target.value)}
                 placeholder="grp_..."
               />
-              <Button type="submit" variant="secondary">
-                Join Group
+              <Button type="submit" variant="secondary" disabled={Boolean(busyAction)}>
+                {busyAction === "join" ? "Joining..." : "Join Group"}
               </Button>
             </form>
           </CardContent>
@@ -250,7 +378,10 @@ function GroupOrdersContent() {
                 <button
                   key={g.id}
                   type="button"
-                  onClick={() => setSelectedGroup(g)}
+                  onClick={() => {
+                    setSelectedGroup(g);
+                    setMsg(null);
+                  }}
                   className={`w-full cursor-pointer rounded-xl border p-3 text-left text-xs transition-colors ${
                     selectedGroup?.id === g.id
                       ? "border-[var(--primary)] bg-[var(--accent)]"
@@ -332,8 +463,14 @@ function GroupOrdersContent() {
                   selectedGroup.items.length > 0 && (
                     <div className="space-y-2 border-t border-[var(--border)] pt-3">
                       {!previewConfId ? (
-                        <Button onClick={handlePreviewGroup} className="w-full">
-                          Preview Combined Group Order
+                        <Button
+                          onClick={handlePreviewGroup}
+                          disabled={Boolean(busyAction)}
+                          className="w-full"
+                        >
+                          {busyAction === "preview"
+                            ? "Running safety checks..."
+                            : "Preview Combined Group Order"}
                         </Button>
                       ) : (
                         <div className="space-y-2">
@@ -349,10 +486,14 @@ function GroupOrdersContent() {
                           )}
                           <Button
                             onClick={handlePlaceGroup}
-                            disabled={requiresHighValue && !highValueAck}
+                            disabled={
+                              Boolean(busyAction) || (requiresHighValue && !highValueAck)
+                            }
                             className="w-full"
                           >
-                            Confirm &amp; Place Group Order
+                            {busyAction === "place"
+                              ? "Placing group order..."
+                              : "Confirm & Place Group Order"}
                           </Button>
                         </div>
                       )}
@@ -372,38 +513,49 @@ function GroupOrdersContent() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="grid gap-3 sm:grid-cols-2">
-                  {dishSearch
-                    .filter(
-                      (r) =>
-                        !selectedGroup.restaurant ||
-                        r.id === selectedGroup.restaurant.id
-                    )
-                    .map((rest) => (
-                      <div
-                        key={rest.id}
-                        className="space-y-2 rounded-xl border border-[var(--border)] p-3 text-xs"
-                      >
-                        <p className="font-semibold">{rest.name}</p>
-                        {rest.matching_dishes.slice(0, 3).map((d) => (
-                          <div
-                            key={d.id}
-                            className="flex items-center justify-between gap-2"
-                          >
-                            <span className="truncate">
-                              {d.name} (₹{d.price_rupees})
-                            </span>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              className="h-7 px-2 text-xs"
-                              onClick={() => handleAddItem(d.id)}
+                  {dishSearchLoading ? (
+                    <p className="text-xs text-[var(--muted-foreground)]">
+                      Loading safe dishes...
+                    </p>
+                  ) : dishSearchError ? (
+                    <p className="text-xs text-red-700 dark:text-red-300">
+                      {dishSearchError}
+                    </p>
+                  ) : (
+                    dishSearch
+                      .filter(
+                        (r) =>
+                          !selectedGroup.restaurant ||
+                          r.id === selectedGroup.restaurant.id
+                      )
+                      .map((rest) => (
+                        <div
+                          key={rest.id}
+                          className="space-y-2 rounded-xl border border-[var(--border)] p-3 text-xs"
+                        >
+                          <p className="font-semibold">{rest.name}</p>
+                          {rest.matching_dishes.slice(0, 3).map((d) => (
+                            <div
+                              key={d.id}
+                              className="flex items-center justify-between gap-2"
                             >
-                              + Add
-                            </Button>
-                          </div>
-                        ))}
-                      </div>
-                    ))}
+                              <span className="truncate">
+                                {d.name} (₹{d.price_rupees})
+                              </span>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                className="h-7 px-2 text-xs"
+                                disabled={Boolean(busyAction)}
+                                onClick={() => handleAddItem(d.id)}
+                              >
+                                {busyAction === `add:${d.id}` ? "Adding..." : "+ Add"}
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      ))
+                  )}
                 </CardContent>
               </Card>
             )}

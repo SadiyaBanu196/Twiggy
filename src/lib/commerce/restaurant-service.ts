@@ -58,15 +58,18 @@ export interface SearchRestaurantResult {
   injection_flagged: boolean;
 }
 
-export async function searchRestaurants(
-  params: SearchRestaurantsParams,
-  userProfile?: Pick<UserProfile, "city" | "lat" | "lng" | "diet" | "allergens">
-): Promise<{
+export interface SearchRestaurantsResponse {
   restaurants: SearchRestaurantResult[];
   effective_diet: DietType;
   excluded_allergens: string[];
   city_searched: string;
-}> {
+  search_status: "ok" | "no_restaurants_in_city" | "no_open_restaurants" | "no_safe_dishes";
+}
+
+export async function searchRestaurants(
+  params: SearchRestaurantsParams,
+  userProfile?: Pick<UserProfile, "city" | "lat" | "lng" | "diet" | "allergens">
+): Promise<SearchRestaurantsResponse> {
   const admin = getSupabaseAdmin();
   const citySearched = params.city?.trim() || userProfile?.city || "Bengaluru";
   const effectiveDiet = getEffectiveDiet(
@@ -80,14 +83,13 @@ export async function searchRestaurants(
     userProfile?.lng
   );
 
+  // Query all restaurants in the city (without is_open filter) so we can
+  // distinguish between no restaurants at all vs no open restaurants.
   let restQuery = admin
     .from("restaurants")
     .select("*")
     .ilike("city", citySearched);
 
-  if (params.open_only !== false) {
-    restQuery = restQuery.eq("is_open", true);
-  }
   if (params.cuisine) {
     restQuery = restQuery.ilike("cuisine", `%${params.cuisine.trim()}%`);
   }
@@ -103,17 +105,37 @@ export async function searchRestaurants(
     throw new Error(`Failed searching restaurants: ${restErr.message}`);
   }
 
-  const restaurants = (restRows ?? []) as Restaurant[];
-  if (restaurants.length === 0) {
+  const allRestaurants = (restRows ?? []) as Restaurant[];
+
+  // Distinguish: no restaurants in the requested city at all.
+  if (allRestaurants.length === 0) {
     return {
       restaurants: [],
       effective_diet: effectiveDiet,
       excluded_allergens: excludedAllergens,
       city_searched: citySearched,
+      search_status: "no_restaurants_in_city",
     };
   }
 
-  const restIds = restaurants.map((r) => r.id);
+  // Apply open_only filter in code so we can distinguish from no-restaurants.
+  const openRestaurants =
+    params.open_only !== false
+      ? allRestaurants.filter((r) => r.is_open)
+      : allRestaurants;
+
+  // Distinguish: restaurants exist but none are currently open.
+  if (openRestaurants.length === 0) {
+    return {
+      restaurants: [],
+      effective_diet: effectiveDiet,
+      excluded_allergens: excludedAllergens,
+      city_searched: citySearched,
+      search_status: "no_open_restaurants",
+    };
+  }
+
+  const restIds = openRestaurants.map((r) => r.id);
   const { data: dishRows, error: dishErr } = await admin
     .from("dishes")
     .select("*")
@@ -144,7 +166,7 @@ export async function searchRestaurants(
 
   const results: SearchRestaurantResult[] = [];
 
-  for (const rest of restaurants) {
+  for (const rest of openRestaurants) {
     const baseEta = calculateDeliveryEta(
       { lat: rest.lat, lng: rest.lng },
       userCoords,
@@ -251,6 +273,17 @@ export async function searchRestaurants(
     });
   }
 
+  // Distinguish: restaurants exist and are open, but no dishes pass safety filters.
+  if (results.length === 0) {
+    return {
+      restaurants: [],
+      effective_diet: effectiveDiet,
+      excluded_allergens: excludedAllergens,
+      city_searched: citySearched,
+      search_status: "no_safe_dishes",
+    };
+  }
+
   // Sort by number of matching dishes & rating & ETA
   results.sort((a, b) => {
     if (b.rating !== a.rating) return b.rating - a.rating;
@@ -263,5 +296,6 @@ export async function searchRestaurants(
     effective_diet: effectiveDiet,
     excluded_allergens: excludedAllergens,
     city_searched: citySearched,
+    search_status: "ok",
   };
 }

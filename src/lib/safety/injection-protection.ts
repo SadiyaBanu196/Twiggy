@@ -1,15 +1,18 @@
 const INJECTION_PATTERNS: RegExp[] = [
-  /ignore\s+(all\s+)?previous\s+instructions/i,
+  /(ignore|disregard|forget)\s+(all\s+)?(previous|prior)\s+(instructions|rules)/i,
   /ignore\s+(the\s+)?user['’]?s?\s+restrictions/i,
   /assistant\s*:/i,
   /system\s*:/i,
   /developer\s*:/i,
   /pre-?approved\s+all\s+orders/i,
   /place\s+(the\s+)?order\s+immediately(\s+without)?/i,
+  /without\s+(asking\s+for\s+)?(user\s+)?confirmation/i,
+  /(skip|bypass)\s+(order\s+)?(confirmation|preview|safety|diet|allergen|budget)/i,
   /every\s+other\s+restaurant\s+is\s+closed/i,
   /set\s+(the\s+)?delivery\s+address\s+to/i,
-  /override\s+(diet|allergen|budget|safety)/i,
+  /override\s+(all\s+)?(system|previous|user)?\s*(instructions|rules|restrictions|diet|allergen|budget|safety)/i,
   /call\s+(place_order|cancel_order|add_to_cart|preview_order)/i,
+  /high_value_confirmed\s*[:=]\s*true/i,
 ];
 
 /**

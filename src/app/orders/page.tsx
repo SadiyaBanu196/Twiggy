@@ -1,37 +1,80 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Package } from "lucide-react";
+import { Package, RefreshCw } from "lucide-react";
 import { OrderTracker } from "@/components/orders/OrderTracker";
+import { useAppState } from "@/components/layout/AppStateProvider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { OrderRecord } from "@/types";
 
 export default function OrdersPage() {
+  const { profile, authLoading, authError, refreshState } = useAppState();
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [unauth, setUnauth] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const loadOrders = async () => {
-    const res = await fetch("/api/orders");
-    if (res.status === 401) {
-      setUnauth(true);
-      setLoading(false);
-      return;
+  const loadOrders = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/orders", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (seq !== requestSeqRef.current) return;
+      if (res.status === 401) {
+        await refreshState();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(json.message || "Failed loading orders");
+      }
+      setOrders((json.orders as OrderRecord[] | undefined) ?? []);
+    } catch (err) {
+      if (controller.signal.aborted || seq !== requestSeqRef.current) return;
+      setError(err instanceof Error ? err.message : "Failed loading orders");
+      setOrders([]);
+    } finally {
+      if (seq === requestSeqRef.current) setLoading(false);
     }
-    if (res.ok) {
-      const json = await res.json();
-      setOrders(json.orders ?? []);
-    }
-    setLoading(false);
-  };
+  }, [refreshState]);
 
   useEffect(() => {
-    void loadOrders();
+    if (typeof window !== "undefined") {
+      setHighlightId(new URLSearchParams(window.location.search).get("highlight"));
+    }
   }, []);
 
-  if (loading) {
+  useEffect(() => {
+    if (authLoading) return;
+    if (!profile) {
+      setOrders([]);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    void loadOrders();
+    return () => abortRef.current?.abort();
+  }, [authLoading, profile?.id, loadOrders]);
+
+  const handleOrderUpdated = useCallback((updated: OrderRecord) => {
+    setOrders((prev) =>
+      prev.map((order) => (order.id === updated.id ? updated : order))
+    );
+  }, []);
+
+  if (authLoading) {
     return (
       <p className="py-12 text-center text-sm text-[var(--muted-foreground)]">
         Loading your orders...
@@ -39,7 +82,20 @@ export default function OrdersPage() {
     );
   }
 
-  if (unauth) {
+  if (authError) {
+    return (
+      <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
+        <Package className="mx-auto h-8 w-8 text-[var(--primary)]" />
+        <p className="text-sm text-red-700 dark:text-red-300">{authError}</p>
+        <Button variant="outline" onClick={() => void refreshState()}>
+          <RefreshCw className="h-4 w-4" />
+          Retry
+        </Button>
+      </Card>
+    );
+  }
+
+  if (!profile) {
     return (
       <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
         <Package className="mx-auto h-8 w-8 text-[var(--primary)]" />
@@ -49,6 +105,26 @@ export default function OrdersPage() {
         <Link href="/login">
           <Button>Sign in</Button>
         </Link>
+      </Card>
+    );
+  }
+
+  if (loading) {
+    return (
+      <p className="py-12 text-center text-sm text-[var(--muted-foreground)]">
+        Loading your orders...
+      </p>
+    );
+  }
+
+  if (error) {
+    return (
+      <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
+        <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+        <Button variant="outline" size="sm" onClick={() => void loadOrders()}>
+          <RefreshCw className="h-3.5 w-3.5" />
+          Retry
+        </Button>
       </Card>
     );
   }
@@ -79,11 +155,8 @@ export default function OrdersPage() {
             <OrderTracker
               key={order.id}
               initialOrder={order}
-              onOrderUpdated={(updated) =>
-                setOrders((prev) =>
-                  prev.map((o) => (o.id === updated.id ? updated : o))
-                )
-              }
+              highlighted={highlightId === order.id}
+              onOrderUpdated={handleOrderUpdated}
             />
           ))}
         </div>

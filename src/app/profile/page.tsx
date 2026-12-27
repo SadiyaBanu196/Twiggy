@@ -2,21 +2,26 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { KeyRound, Copy, Check, Save } from "lucide-react";
+import { KeyRound, Copy, Check, Save, RefreshCw } from "lucide-react";
+import { useAppState } from "@/components/layout/AppStateProvider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import type { DietType, UserProfile } from "@/types";
+import { saveProfileAndRefreshCart } from "@/lib/profile/profile-save";
+import type { DietType } from "@/types";
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"];
 const ALLERGENS = ["peanut", "tree_nut", "dairy", "gluten", "soy", "egg", "shellfish"];
 
 export default function ProfilePage() {
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { profile, authLoading, authError, refreshState, refreshCart, setProfile } =
+    useAppState();
   const [saving, setSaving] = useState(false);
+  const [tokenLoading, setTokenLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [msgIsError, setMsgIsError] = useState(false);
   const [mcpToken, setMcpToken] = useState<string | null>(null);
+  const [tokenError, setTokenError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const [name, setName] = useState("");
@@ -27,25 +32,14 @@ export default function ProfilePage() {
   const [budget, setBudget] = useState(500);
 
   useEffect(() => {
-    fetch("/api/profile")
-      .then(async (res) => {
-        if (!res.ok) return null;
-        return res.json();
-      })
-      .then((data) => {
-        const p = data?.profile as UserProfile | undefined;
-        if (p) {
-          setProfile(p);
-          setName(p.name);
-          setCity(p.city);
-          setAddress(p.address);
-          setDiet(p.diet);
-          setAllergens(p.allergens ?? []);
-          setBudget(Math.round((p.default_budget_paise ?? 50000) / 100));
-        }
-      })
-      .finally(() => setLoading(false));
-  }, []);
+    if (!profile) return;
+    setName(profile.name);
+    setCity(profile.city);
+    setAddress(profile.address);
+    setDiet(profile.diet);
+    setAllergens(profile.allergens ?? []);
+    setBudget(Math.round((profile.default_budget_paise ?? 50000) / 100));
+  }, [profile?.id, profile?.updated_at, profile]);
 
   const toggleAllergen = (a: string) => {
     setAllergens((prev) =>
@@ -55,26 +49,19 @@ export default function ProfilePage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     setMsg(null);
+    setMsgIsError(false);
     try {
-      const res = await fetch("/api/profile", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name,
-          city,
-          address,
-          diet,
-          allergens,
-          default_budget_rupees: Number(budget) || 0,
-        }),
+      await saveProfileAndRefreshCart({
+        values: { name, city, address, diet, allergens, budget },
+        setProfile,
+        refreshCart,
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.message || "Update failed");
-      setProfile(json.profile);
       setMsg("Profile saved.");
     } catch (err) {
+      setMsgIsError(true);
       setMsg(err instanceof Error ? err.message : "Update failed");
     } finally {
       setSaving(false);
@@ -82,10 +69,20 @@ export default function ProfilePage() {
   };
 
   const handleGenerateToken = async () => {
-    const res = await fetch("/api/profile", { method: "POST" });
-    if (res.ok) {
-      const json = await res.json();
+    if (tokenLoading) return;
+    setTokenLoading(true);
+    setTokenError(null);
+    try {
+      const res = await fetch("/api/profile", { method: "POST" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Failed generating token");
       setMcpToken(json.token);
+    } catch (err) {
+      setTokenError(
+        err instanceof Error ? err.message : "Failed generating token"
+      );
+    } finally {
+      setTokenLoading(false);
     }
   };
 
@@ -96,8 +93,20 @@ export default function ProfilePage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  if (loading) {
+  if (authLoading) {
     return <p className="py-10 text-center text-sm text-[var(--muted-foreground)]">Loading profile...</p>;
+  }
+
+  if (authError) {
+    return (
+      <Card className="mx-auto max-w-md space-y-4 p-6 text-center">
+        <p className="text-sm text-red-700 dark:text-red-300">{authError}</p>
+        <Button variant="outline" onClick={() => void refreshState()}>
+          <RefreshCw className="h-4 w-4" />
+          Retry
+        </Button>
+      </Card>
+    );
   }
 
   if (!profile) {
@@ -201,7 +210,15 @@ export default function ProfilePage() {
             </div>
 
             {msg && (
-              <p className="rounded-xl bg-[var(--muted)] p-2.5 text-xs">{msg}</p>
+              <p
+                className={`rounded-xl p-2.5 text-xs ${
+                  msgIsError
+                    ? "bg-red-500/10 text-red-700 dark:text-red-300"
+                    : "bg-[var(--muted)]"
+                }`}
+              >
+                {msg}
+              </p>
             )}
 
             <Button type="submit" disabled={saving}>
@@ -227,9 +244,15 @@ export default function ProfilePage() {
             variant="outline"
             className="w-full"
             onClick={handleGenerateToken}
+            disabled={tokenLoading}
           >
-            Generate MCP Bearer Token
+            {tokenLoading ? "Generating..." : "Generate MCP Bearer Token"}
           </Button>
+          {tokenError && (
+            <p className="rounded-xl bg-red-500/10 p-2.5 text-xs text-red-700 dark:text-red-300">
+              {tokenError}
+            </p>
+          )}
           {mcpToken && (
             <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--muted)]/50 p-3 text-xs">
               <p className="font-semibold">Copy once (stored hashed):</p>

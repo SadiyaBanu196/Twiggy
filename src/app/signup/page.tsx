@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Sparkles } from "lucide-react";
+import { useAppState } from "@/components/layout/AppStateProvider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -22,6 +23,7 @@ const COMMON_ALLERGENS = [
 
 export default function SignupPage() {
   const router = useRouter();
+  const { refreshState } = useAppState();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -58,10 +60,10 @@ export default function SignupPage() {
           default_budget_rupees: Number(budget) || 500,
         }),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.message || "Signup failed");
+      await refreshState();
       router.push("/genie");
-      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Signup failed");
     } finally {

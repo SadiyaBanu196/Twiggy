@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { ThemeProvider } from "@/components/layout/ThemeProvider";
+import { AppStateProvider } from "@/components/layout/AppStateProvider";
 import { Navbar } from "@/components/layout/Navbar";
 
 export const metadata: Metadata = {
@@ -18,8 +19,10 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <body className="min-h-screen antialiased">
         <ThemeProvider>
-          <Navbar />
-          <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">{children}</main>
+          <AppStateProvider>
+            <Navbar />
+            <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">{children}</main>
+          </AppStateProvider>
         </ThemeProvider>
       </body>
     </html>

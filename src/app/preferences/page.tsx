@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Brain, Save, Trash2 } from "lucide-react";
+import { Brain, Save, Trash2, RefreshCw } from "lucide-react";
+import { useAppState } from "@/components/layout/AppStateProvider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -10,74 +11,139 @@ import { Badge } from "@/components/ui/badge";
 import type { UserPreferenceMemory } from "@/types";
 
 export default function PreferencesPage() {
+  const { profile, authLoading, authError, refreshState } = useAppState();
   const [prefs, setPrefs] = useState<UserPreferenceMemory | null>(null);
   const [hasHistory, setHasHistory] = useState(false);
-  const [unauth, setUnauth] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [cuisines, setCuisines] = useState("");
   const [spice, setSpice] = useState("");
   const [notes, setNotes] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
+  const [msgIsError, setMsgIsError] = useState(false);
 
-  const loadPrefs = async () => {
-    const res = await fetch("/api/preferences");
-    if (res.status === 401) {
-      setUnauth(true);
+  const applyPreferences = useCallback((p: UserPreferenceMemory, history?: boolean) => {
+    setPrefs(p);
+    if (history !== undefined) setHasHistory(history);
+    setCuisines((p.favorite_cuisines ?? []).join(", "));
+    setSpice(
+      p.preferred_spice_level !== null && p.preferred_spice_level !== undefined
+        ? String(p.preferred_spice_level)
+        : ""
+    );
+    setNotes(p.notes ?? "");
+  }, []);
+
+  const loadPrefs = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch("/api/preferences", {
+          cache: "no-store",
+          signal,
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          await refreshState();
+          return;
+        }
+        if (!res.ok) throw new Error(json.message || "Failed loading preference memory");
+        setHasHistory(Boolean(json.has_history));
+        applyPreferences(json.preferences as UserPreferenceMemory);
+      } catch (err) {
+        if (signal?.aborted) return;
+        setError(err instanceof Error ? err.message : "Failed loading preference memory");
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [applyPreferences, refreshState]
+  );
+
+  useEffect(() => {
+    if (authLoading || !profile) {
       setLoading(false);
       return;
     }
-    if (res.ok) {
-      const json = await res.json();
-      setHasHistory(Boolean(json.has_history));
-      const p = json.preferences as UserPreferenceMemory;
-      setPrefs(p);
-      setCuisines((p.favorite_cuisines ?? []).join(", "));
-      setSpice(
-        p.preferred_spice_level !== null && p.preferred_spice_level !== undefined
-          ? String(p.preferred_spice_level)
-          : ""
-      );
-      setNotes(p.notes ?? "");
-    }
-    setLoading(false);
-  };
-
-  useEffect(() => {
-    void loadPrefs();
-  }, []);
+    const controller = new AbortController();
+    void loadPrefs(controller.signal);
+    return () => controller.abort();
+  }, [authLoading, profile?.id, loadPrefs]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     setMsg(null);
-    const res = await fetch("/api/preferences", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        favorite_cuisines: cuisines
-          .split(",")
-          .map((c) => c.trim())
-          .filter(Boolean),
-        preferred_spice_level: spice === "" ? null : Number(spice),
-        notes,
-      }),
-    });
-    if (res.ok) {
+    setMsgIsError(false);
+    try {
+      const res = await fetch("/api/preferences", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          favorite_cuisines: cuisines
+            .split(",")
+            .map((c) => c.trim())
+            .filter(Boolean),
+          preferred_spice_level: spice === "" ? null : Number(spice),
+          notes,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Failed saving preference memory");
+      applyPreferences(json.preferences as UserPreferenceMemory);
       setMsg("Preference memory updated.");
-      await loadPrefs();
+    } catch (err) {
+      setMsgIsError(true);
+      setMsg(err instanceof Error ? err.message : "Failed saving preference memory");
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleReset = async () => {
-    await fetch("/api/preferences", { method: "DELETE" });
-    setMsg("Preference memory cleared.");
-    await loadPrefs();
+    if (deleting) return;
+    setDeleting(true);
+    setMsg(null);
+    setMsgIsError(false);
+    try {
+      const res = await fetch("/api/preferences", { method: "DELETE" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Failed clearing preference memory");
+      setHasHistory(Boolean(json.has_history));
+      if (json.preferences) {
+        applyPreferences(json.preferences as UserPreferenceMemory);
+      }
+      setMsg("Preference memory cleared.");
+    } catch (err) {
+      setMsgIsError(true);
+      setMsg(err instanceof Error ? err.message : "Failed clearing preference memory");
+    } finally {
+      setDeleting(false);
+    }
   };
 
-  if (loading) {
+  if (authLoading) {
     return <p className="py-10 text-center text-sm">Loading memory...</p>;
   }
 
-  if (unauth) {
+  if (authError) {
+    return (
+      <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
+        <Brain className="mx-auto h-8 w-8 text-[var(--primary)]" />
+        <p className="text-sm text-red-700 dark:text-red-300">{authError}</p>
+        <Button variant="outline" onClick={() => void refreshState()}>
+          <RefreshCw className="h-4 w-4" />
+          Retry
+        </Button>
+      </Card>
+    );
+  }
+
+  if (!profile) {
     return (
       <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
         <Brain className="mx-auto h-8 w-8 text-[var(--primary)]" />
@@ -87,6 +153,22 @@ export default function PreferencesPage() {
         <Link href="/login">
           <Button>Sign in</Button>
         </Link>
+      </Card>
+    );
+  }
+
+  if (loading) {
+    return <p className="py-10 text-center text-sm">Loading memory...</p>;
+  }
+
+  if (error) {
+    return (
+      <Card className="mx-auto max-w-md space-y-4 p-8 text-center">
+        <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+        <Button variant="outline" onClick={() => void loadPrefs()}>
+          <RefreshCw className="h-4 w-4" />
+          Retry
+        </Button>
       </Card>
     );
   }
@@ -157,16 +239,29 @@ export default function PreferencesPage() {
               />
             </div>
 
-            {msg && <p className="text-xs text-emerald-600">{msg}</p>}
+            {msg && (
+              <p
+                className={`text-xs ${
+                  msgIsError ? "text-red-700 dark:text-red-300" : "text-emerald-600"
+                }`}
+              >
+                {msg}
+              </p>
+            )}
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit">
+              <Button type="submit" disabled={saving || deleting}>
                 <Save className="h-4 w-4" />
-                Save Memory
+                {saving ? "Saving..." : "Save Memory"}
               </Button>
-              <Button type="button" variant="destructive" onClick={handleReset}>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={handleReset}
+                disabled={saving || deleting}
+              >
                 <Trash2 className="h-4 w-4" />
-                Delete All Memory
+                {deleting ? "Deleting..." : "Delete All Memory"}
               </Button>
             </div>
           </form>

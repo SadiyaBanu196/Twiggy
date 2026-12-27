@@ -33,7 +33,8 @@ export async function DELETE(req: Request) {
   try {
     const ctx = await requireAuth(req);
     await resetUserPreferences(ctx.userId);
-    return jsonOk({ ok: true });
+    const summary = await getUsualOrderSummary(ctx.userId);
+    return jsonOk({ ok: true, ...summary });
   } catch (err) {
     return handleApiError(err);
   }

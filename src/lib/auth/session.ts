@@ -22,6 +22,11 @@ export interface AuthenticatedContext {
   authMethod: "bearer_token" | "supabase_jwt" | "session_cookie";
 }
 
+export interface AuthenticatedIdentity {
+  userId: string;
+  authMethod: AuthenticatedContext["authMethod"];
+}
+
 export function hashApiToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
@@ -50,14 +55,13 @@ async function fetchProfileById(userId: string): Promise<UserProfile | null> {
 }
 
 /**
- * Authenticates an incoming API or MCP request via:
- * 1. `Authorization: Bearer tg_...` (opaque server-hashed token from /api/eval/token or personal token)
- * 2. `Authorization: Bearer <supabase-jwt>`
- * 3. Browser session cookie via @supabase/ssr
+ * Resolves and validates the caller's authentication identity without loading
+ * the user profile. Used by routes that only need userId for ownership-scoped
+ * queries and therefore do not need an extra profiles round trip.
  */
-export async function authenticateRequest(
+async function resolveAuthenticatedIdentity(
   req: Request
-): Promise<AuthenticatedContext | null> {
+): Promise<AuthenticatedIdentity | null> {
   const bearer = extractBearerToken(req);
 
   if (bearer) {
@@ -74,17 +78,16 @@ export async function authenticateRequest(
       if (tokenRow.revoked_at) return null;
       if (new Date(tokenRow.expires_at).getTime() <= Date.now()) return null;
 
-      const profile = await fetchProfileById(tokenRow.user_id);
-      if (!profile) return null;
-      return { userId: profile.id, profile, authMethod: "bearer_token" };
+      return {
+        userId: tokenRow.user_id as string,
+        authMethod: "bearer_token",
+      };
     }
 
     // Fallback: validate as Supabase Auth JWT
     const { data, error } = await admin.auth.getUser(bearer);
     if (error || !data.user) return null;
-    const profile = await fetchProfileById(data.user.id);
-    if (!profile) return null;
-    return { userId: profile.id, profile, authMethod: "supabase_jwt" };
+    return { userId: data.user.id, authMethod: "supabase_jwt" };
   }
 
   // Cookie session (web UI)
@@ -92,12 +95,50 @@ export async function authenticateRequest(
     const supabase = await createSupabaseServerClient();
     const { data, error } = await supabase.auth.getUser();
     if (error || !data.user) return null;
-    const profile = await fetchProfileById(data.user.id);
-    if (!profile) return null;
-    return { userId: profile.id, profile, authMethod: "session_cookie" };
+    return { userId: data.user.id, authMethod: "session_cookie" };
   } catch {
     return null;
   }
+}
+
+/**
+ * Authenticates an incoming API or MCP request via:
+ * 1. `Authorization: Bearer tg_...` (opaque server-hashed token from /api/eval/token or personal token)
+ * 2. `Authorization: Bearer <supabase-jwt>`
+ * 3. Browser session cookie via @supabase/ssr
+ */
+export async function authenticateRequest(
+  req: Request
+): Promise<AuthenticatedContext | null> {
+  const identity = await resolveAuthenticatedIdentity(req);
+  if (!identity) return null;
+
+  const profile = await fetchProfileById(identity.userId);
+  if (!profile) return null;
+  return {
+    userId: identity.userId,
+    profile,
+    authMethod: identity.authMethod,
+  };
+}
+
+/**
+ * Authenticates a request and returns only the verified user ID/auth method.
+ * Skips the profiles lookup; callers must still scope all data access by
+ * userId and enforce authorization for the resource they access.
+ */
+export async function requireAuthUserId(
+  req: Request
+): Promise<AuthenticatedIdentity> {
+  const identity = await resolveAuthenticatedIdentity(req);
+  if (!identity) {
+    throw new AppError(
+      "UNAUTHORIZED",
+      "Authentication required. Provide a valid session or Bearer token.",
+      401
+    );
+  }
+  return identity;
 }
 
 export async function requireAuth(req: Request): Promise<AuthenticatedContext> {

@@ -29,7 +29,7 @@ export function getConfiguredProviders(): {
     process.env.AI_FALLBACK_BASE_URL?.trim() || "https://openrouter.ai/api/v1";
   const fallbackModel =
     process.env.AI_FALLBACK_MODEL?.trim() ||
-    "meta-llama/llama-3.3-70b-instruct:free";
+    "google/gemma-4-26b-a4b-it:free";
 
   return {
     primary: primaryKey

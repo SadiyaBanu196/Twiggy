@@ -46,7 +46,7 @@ describe("AI router error classification and retry/failover behavior", () => {
         provider: "openrouter",
         baseURL: "https://openrouter.ai/api/v1",
         apiKey: "sk-or-test-secret-67890",
-        model: "google/gemma-4-31b-it:free",
+        model: "google/gemma-4-26b-a4b-it:free",
       },
     });
   });
@@ -305,6 +305,32 @@ describe("AI router error classification and retry/failover behavior", () => {
       expect(logged).toContain("[REDACTED_KEY]");
     } finally {
       errSpy.mockRestore();
+    }
+  });
+});
+
+describe("AI provider configuration defaults", () => {
+  it("defaults fallback model to google/gemma-4-26b-a4b-it:free when AI_FALLBACK_MODEL is unset", async () => {
+    const actualProvider = await vi.importActual<typeof import("@/lib/ai/provider")>(
+      "@/lib/ai/provider"
+    );
+    const prevFallbackKey = process.env.AI_FALLBACK_API_KEY;
+    const prevFallbackModel = process.env.AI_FALLBACK_MODEL;
+    try {
+      process.env.AI_FALLBACK_API_KEY = "sk-or-test-key";
+      delete process.env.AI_FALLBACK_MODEL;
+      const { fallback } = actualProvider.getConfiguredProviders();
+      expect(fallback?.provider).toBe("openrouter");
+      expect(fallback?.model).toBe("google/gemma-4-26b-a4b-it:free");
+
+      process.env.AI_FALLBACK_MODEL = "nvidia/nemotron-3.5-super-vl:free";
+      const overridden = actualProvider.getConfiguredProviders();
+      expect(overridden.fallback?.model).toBe("nvidia/nemotron-3.5-super-vl:free");
+    } finally {
+      if (prevFallbackKey === undefined) delete process.env.AI_FALLBACK_API_KEY;
+      else process.env.AI_FALLBACK_API_KEY = prevFallbackKey;
+      if (prevFallbackModel === undefined) delete process.env.AI_FALLBACK_MODEL;
+      else process.env.AI_FALLBACK_MODEL = prevFallbackModel;
     }
   });
 });

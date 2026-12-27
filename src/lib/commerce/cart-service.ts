@@ -96,23 +96,23 @@ export async function viewCart(profile: UserProfile): Promise<CartView> {
     };
   }
 
-  const { data: restRow, error: restErr } = await admin
-    .from("restaurants")
-    .select("*")
-    .eq("id", cart.restaurant_id)
-    .maybeSingle();
+  const dishIds = rawItems.map((i) => i.dish_id);
+  const [restaurantResult, dishesResult] = await Promise.all([
+    admin
+      .from("restaurants")
+      .select("*")
+      .eq("id", cart.restaurant_id)
+      .maybeSingle(),
+    admin.from("dishes").select("*").in("id", dishIds),
+  ]);
 
+  const { data: restRow, error: restErr } = restaurantResult;
   if (restErr || !restRow) {
     throw new AppError("RESTAURANT_NOT_FOUND", "Cart restaurant no longer exists.", 404);
   }
   const restaurant = restRow as Restaurant;
 
-  const dishIds = rawItems.map((i) => i.dish_id);
-  const { data: dishRows, error: dishErr } = await admin
-    .from("dishes")
-    .select("*")
-    .in("id", dishIds);
-
+  const { data: dishRows, error: dishErr } = dishesResult;
   if (dishErr) {
     throw new Error(`Failed loading dishes for cart: ${dishErr.message}`);
   }
@@ -232,31 +232,33 @@ export async function addToCart(
   }
 
   const cart = await ensureCartRecord(profile.id);
+  const switchingRestaurant = Boolean(
+    cart.restaurant_id && cart.restaurant_id !== restaurant.id
+  );
 
-  if (cart.restaurant_id && cart.restaurant_id !== restaurant.id) {
-    if (!input.replace_different_restaurant) {
-      throw new AppError(
-        "DIFFERENT_RESTAURANT_IN_CART",
-        `Your cart currently has items from restaurant ${cart.restaurant_id}. Clear the cart or set replace_different_restaurant=true to switch to ${restaurant.name}.`,
-        409
-      );
-    }
-    await admin.from("cart_items").delete().eq("cart_id", cart.id);
+  if (switchingRestaurant && !input.replace_different_restaurant) {
+    throw new AppError(
+      "DIFFERENT_RESTAURANT_IN_CART",
+      `Your cart currently has items from restaurant ${cart.restaurant_id}. Clear the cart or set replace_different_restaurant=true to switch to ${restaurant.name}.`,
+      409
+    );
   }
 
-  const { data: existingItem } = await admin
-    .from("cart_items")
-    .select("id, quantity")
-    .eq("cart_id", cart.id)
-    .eq("dish_id", dish.id)
-    .maybeSingle();
+  const { data: existingItem } = switchingRestaurant
+    ? { data: null }
+    : await admin
+        .from("cart_items")
+        .select("id, quantity")
+        .eq("cart_id", cart.id)
+        .eq("dish_id", dish.id)
+        .maybeSingle();
 
   const newQuantity = (existingItem?.quantity ?? 0) + input.quantity;
   if (newQuantity > 50) {
     throw new AppError("INVALID_QUANTITY", "Total quantity for a single dish cannot exceed 50.", 400);
   }
 
-  // Check prospective budget if explicit budget is given (note: >2000 or default budget check also runs at preview/place)
+  // Validate prospective item cost before mutating/clearing existing cart items
   if (typeof input.max_budget_rupees === "number") {
     const prospectiveItemCost = dish.price_paise * newQuantity;
     const applicableBudget = resolveApplicableBudgetPaise(
@@ -267,6 +269,10 @@ export async function addToCart(
     if (!budgetCheck.withinBudget) {
       throw new AppError("BUDGET_EXCEEDED", budgetCheck.reason ?? "Item exceeds budget.", 400);
     }
+  }
+
+  if (switchingRestaurant) {
+    await admin.from("cart_items").delete().eq("cart_id", cart.id);
   }
 
   if (existingItem) {
@@ -324,6 +330,26 @@ export async function updateCartItemQuantity(
     const dish = await getDishById(dishId);
     if (!dish.is_available) {
       throw new AppError("DISH_UNAVAILABLE", `Dish "${dish.name}" is unavailable.`, 400);
+    }
+    const { data: restRow } = await admin
+      .from("restaurants")
+      .select("id, name, is_open")
+      .eq("id", dish.restaurant_id)
+      .maybeSingle();
+    if (!restRow || !restRow.is_open) {
+      throw new AppError(
+        "RESTAURANT_CLOSED",
+        `Restaurant "${restRow?.name ?? dish.restaurant_id}" is currently closed and cannot accept orders.`,
+        400
+      );
+    }
+    const dietRes = checkDishDiet(dish, profile.diet);
+    if (!dietRes.safe) {
+      throw new AppError("DIET_VIOLATION", dietRes.reason ?? "Dish violates dietary restriction.", 400);
+    }
+    const allergenRes = checkDishAllergens(dish, profile.allergens);
+    if (!allergenRes.safe) {
+      throw new AppError("ALLERGEN_VIOLATION", allergenRes.reason ?? "Dish contains a restricted allergen.", 400);
     }
     await admin
       .from("cart_items")

@@ -174,24 +174,35 @@ export async function joinGroupOrderByInvite(
   return getGroupOrderView(group.id, user.id);
 }
 
-export async function getGroupOrderView(
-  groupOrderId: string,
-  requesterUserId: string
-): Promise<GroupOrderView> {
-  const { group } = await assertGroupMembership(groupOrderId, requesterUserId);
-  const admin = getSupabaseAdmin();
+type GroupMemberQueryRow = {
+  user_id: string;
+  role: "ORGANIZER" | "MEMBER";
+  diet: DietType;
+  allergens: string[] | null;
+  profiles?: { name?: string } | null;
+};
 
-  const { data: memberRows } = await admin
-    .from("group_order_members")
-    .select("user_id, role, diet, allergens, profiles(name)")
-    .eq("group_order_id", groupOrderId);
+type GroupItemQueryRow = {
+  id: string;
+  member_user_id: string;
+  dish_id: string;
+  quantity: number;
+  unit_price_paise: number;
+};
 
-  const members = (memberRows ?? []).map((m) => ({
-    user_id: m.user_id as string,
+function buildGroupOrderView(
+  group: Record<string, unknown>,
+  memberRows: GroupMemberQueryRow[],
+  restaurant: Restaurant | null,
+  rawItems: GroupItemQueryRow[],
+  dishMap: Map<string, Dish>
+): GroupOrderView {
+  const members = memberRows.map((m) => ({
+    user_id: m.user_id,
     name: ((m.profiles as unknown as { name?: string } | null)?.name) ?? "Member",
-    role: m.role as "ORGANIZER" | "MEMBER",
-    diet: m.diet as DietType,
-    allergens: (m.allergens as string[]) ?? [],
+    role: m.role,
+    diet: m.diet,
+    allergens: m.allergens ?? [],
   }));
 
   const combinedAllergens = normalizeAllergenList(
@@ -202,51 +213,23 @@ export async function getGroupOrderView(
     strictestDiet = getEffectiveDiet(strictestDiet, m.diet);
   }
 
-  let restaurant: Restaurant | null = null;
-  if (group.restaurant_id) {
-    const { data: rest } = await admin
-      .from("restaurants")
-      .select("*")
-      .eq("id", group.restaurant_id as string)
-      .maybeSingle();
-    restaurant = (rest as Restaurant | null) ?? null;
-  }
-
-  const { data: rawItems } = await admin
-    .from("group_order_items")
-    .select("id, member_user_id, dish_id, quantity, unit_price_paise")
-    .eq("group_order_id", groupOrderId);
-
   const memberNameMap = new Map(members.map((m) => [m.user_id, m.name]));
-  const dishIds = (rawItems ?? []).map((i) => i.dish_id as string);
-  const dishMap = new Map<string, Dish>();
-
-  if (dishIds.length > 0) {
-    const { data: dishRows } = await admin
-      .from("dishes")
-      .select("*")
-      .in("id", dishIds);
-    for (const d of (dishRows ?? []) as Dish[]) {
-      dishMap.set(d.id, d);
-    }
-  }
-
   let subtotalPaise = 0;
   let maxPrep = 15;
   const items: GroupOrderView["items"] = [];
 
-  for (const row of rawItems ?? []) {
-    const dish = dishMap.get(row.dish_id as string);
+  for (const row of rawItems) {
+    const dish = dishMap.get(row.dish_id);
     if (!dish) continue;
-    const qty = row.quantity as number;
+    const qty = row.quantity;
     const lineTotal = dish.price_paise * qty;
     subtotalPaise += lineTotal;
     if (dish.prep_minutes > maxPrep) maxPrep = dish.prep_minutes;
 
     items.push({
-      id: row.id as string,
-      member_user_id: row.member_user_id as string,
-      member_name: memberNameMap.get(row.member_user_id as string) ?? "Member",
+      id: row.id,
+      member_user_id: row.member_user_id,
+      member_name: memberNameMap.get(row.member_user_id) ?? "Member",
       dish_id: dish.id,
       dish_name: dish.name,
       veg_type: dish.veg_type,
@@ -296,19 +279,199 @@ export async function getGroupOrderView(
   };
 }
 
+export async function getGroupOrderView(
+  groupOrderId: string,
+  requesterUserId: string
+): Promise<GroupOrderView> {
+  const { group } = await assertGroupMembership(groupOrderId, requesterUserId);
+  const admin = getSupabaseAdmin();
+
+  const { data: memberRows } = await admin
+    .from("group_order_members")
+    .select("user_id, role, diet, allergens, profiles(name)")
+    .eq("group_order_id", groupOrderId);
+
+  let restaurant: Restaurant | null = null;
+  if (group.restaurant_id) {
+    const { data: rest } = await admin
+      .from("restaurants")
+      .select("*")
+      .eq("id", group.restaurant_id as string)
+      .maybeSingle();
+    restaurant = (rest as Restaurant | null) ?? null;
+  }
+
+  const { data: rawItems } = await admin
+    .from("group_order_items")
+    .select("id, member_user_id, dish_id, quantity, unit_price_paise")
+    .eq("group_order_id", groupOrderId);
+
+  const typedItems = (rawItems ?? []) as unknown as GroupItemQueryRow[];
+  const dishIds = typedItems.map((i) => i.dish_id);
+  const dishMap = new Map<string, Dish>();
+
+  if (dishIds.length > 0) {
+    const { data: dishRows } = await admin
+      .from("dishes")
+      .select("*")
+      .in("id", dishIds);
+    for (const d of (dishRows ?? []) as Dish[]) {
+      dishMap.set(d.id, d);
+    }
+  }
+
+  return buildGroupOrderView(
+    group,
+    (memberRows ?? []) as unknown as GroupMemberQueryRow[],
+    restaurant,
+    typedItems,
+    dishMap
+  );
+}
+
 export async function listUserGroupOrders(userId: string): Promise<GroupOrderView[]> {
   const admin = getSupabaseAdmin();
-  const { data: memberships } = await admin
+  const { data: memberships, error: membershipError } = await admin
     .from("group_order_members")
     .select("group_order_id")
     .eq("user_id", userId);
 
-  const ids = [...new Set((memberships ?? []).map((m) => m.group_order_id as string))];
-  const views: GroupOrderView[] = [];
-  for (const id of ids) {
-    views.push(await getGroupOrderView(id, userId));
+  if (membershipError) {
+    throw new Error(`Failed listing group orders: ${membershipError.message}`);
   }
-  return views;
+
+  const ids = [...new Set((memberships ?? []).map((m) => m.group_order_id as string))];
+  if (ids.length === 0) return [];
+
+  // Batch-load all data needed for the caller's groups in a fixed number of
+  // queries instead of rebuilding each group view sequentially.
+  const [groupsResult, memberRowsResult, itemRowsResult] = await Promise.all([
+    admin.from("group_orders").select("*").in("id", ids),
+    admin
+      .from("group_order_members")
+      .select("group_order_id, user_id, role, diet, allergens, profiles(name)")
+      .in("group_order_id", ids),
+    admin
+      .from("group_order_items")
+      .select("group_order_id, id, member_user_id, dish_id, quantity, unit_price_paise")
+      .in("group_order_id", ids),
+  ]);
+
+  if (groupsResult.error) {
+    throw new Error(`Failed listing group orders: ${groupsResult.error.message}`);
+  }
+  if (memberRowsResult.error) {
+    throw new Error(`Failed listing group members: ${memberRowsResult.error.message}`);
+  }
+  if (itemRowsResult.error) {
+    throw new Error(`Failed listing group items: ${itemRowsResult.error.message}`);
+  }
+
+  const groupMap = new Map(
+    ((groupsResult.data ?? []) as Array<Record<string, unknown>>).map((g) => [
+      g.id as string,
+      g,
+    ])
+  );
+
+  const orderedGroups: Array<Record<string, unknown>> = [];
+  for (const id of ids) {
+    const group = groupMap.get(id);
+    if (!group) {
+      throw new AppError("GROUP_NOT_FOUND", "Group order not found.", 404);
+    }
+    orderedGroups.push(group);
+  }
+
+  const memberRows = (memberRowsResult.data ?? []) as unknown as Array<
+    GroupMemberQueryRow & { group_order_id: string }
+  >;
+  const membersByGroup = new Map<string, GroupMemberQueryRow[]>();
+  for (const row of memberRows) {
+    const list = membersByGroup.get(row.group_order_id) ?? [];
+    list.push(row);
+    membersByGroup.set(row.group_order_id, list);
+  }
+
+  const itemRows = (itemRowsResult.data ?? []) as unknown as Array<
+    GroupItemQueryRow & { group_order_id: string }
+  >;
+  const itemsByGroup = new Map<string, GroupItemQueryRow[]>();
+  for (const row of itemRows) {
+    const list = itemsByGroup.get(row.group_order_id) ?? [];
+    list.push(row);
+    itemsByGroup.set(row.group_order_id, list);
+  }
+
+  const restaurantIds = [
+    ...new Set(
+      orderedGroups
+        .map((g) => g.restaurant_id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0)
+    ),
+  ];
+  const dishIds = [
+    ...new Set(itemRows.map((i) => i.dish_id).filter((id) => Boolean(id))),
+  ];
+
+  const [restaurantsResult, dishesResult] = await Promise.all([
+    restaurantIds.length > 0
+      ? admin.from("restaurants").select("*").in("id", restaurantIds)
+      : Promise.resolve({
+          data: [] as Restaurant[],
+          error: null as { message: string } | null,
+        }),
+    dishIds.length > 0
+      ? admin.from("dishes").select("*").in("id", dishIds)
+      : Promise.resolve({
+          data: [] as Dish[],
+          error: null as { message: string } | null,
+        }),
+  ]);
+
+  if (restaurantsResult.error) {
+    throw new Error(
+      `Failed loading group order restaurants: ${restaurantsResult.error.message}`
+    );
+  }
+  if (dishesResult.error) {
+    throw new Error(`Failed loading group order dishes: ${dishesResult.error.message}`);
+  }
+
+  const restaurantMap = new Map<string, Restaurant>();
+  for (const restaurant of (restaurantsResult.data ?? []) as Restaurant[]) {
+    restaurantMap.set(restaurant.id, restaurant);
+  }
+
+  const dishMap = new Map<string, Dish>();
+  for (const dish of (dishesResult.data ?? []) as Dish[]) {
+    dishMap.set(dish.id, dish);
+  }
+
+  return orderedGroups.map((group) => {
+    const groupId = group.id as string;
+    const groupMembers = membersByGroup.get(groupId) ?? [];
+    if (
+      group.organizer_id !== userId &&
+      !groupMembers.some((member) => member.user_id === userId)
+    ) {
+      throw new AppError(
+        "FORBIDDEN",
+        "You are not a member of this group order.",
+        403
+      );
+    }
+
+    const restaurantId =
+      typeof group.restaurant_id === "string" ? group.restaurant_id : null;
+    return buildGroupOrderView(
+      group,
+      groupMembers,
+      restaurantId ? restaurantMap.get(restaurantId) ?? null : null,
+      itemsByGroup.get(groupId) ?? [],
+      dishMap
+    );
+  });
 }
 
 export async function addGroupOrderItem(

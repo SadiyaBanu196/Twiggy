@@ -1,4 +1,4 @@
-import { requireAuth } from "@/lib/auth/session";
+import { requireAuth, requireAuthUserId } from "@/lib/auth/session";
 import {
   createGroupOrder,
   listUserGroupOrders,
@@ -8,7 +8,7 @@ import { groupOrderCreateSchema } from "@/lib/validation/schemas";
 
 export async function GET(req: Request) {
   try {
-    const ctx = await requireAuth(req);
+    const ctx = await requireAuthUserId(req);
     const groups = await listUserGroupOrders(ctx.userId);
     return jsonOk({ group_orders: groups });
   } catch (err) {

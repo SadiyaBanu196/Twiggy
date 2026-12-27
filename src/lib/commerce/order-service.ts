@@ -277,6 +277,90 @@ const LIFECYCLE_MILESTONES: Array<{ status: OrderStatus; minSeconds: number; not
   { status: "DELIVERED", minSeconds: 120, note: "Order delivered. Enjoy your meal!" },
 ];
 
+const ORDER_STATUS_RANK: Record<OrderStatus, number> = {
+  PLACED: 0,
+  ACCEPTED: 1,
+  PREPARING: 2,
+  OUT_FOR_DELIVERY: 3,
+  DELIVERED: 4,
+  CANCELLED: 99,
+};
+
+interface OrderProgressionPlan {
+  statusChanged: boolean;
+  targetStatus: OrderStatus;
+  deliveredAt: string | null;
+  historyToInsert: Array<{ status: OrderStatus; note: string }>;
+}
+
+function planOrderProgression(
+  order: { status: OrderStatus; placed_at: string },
+  recordedStatuses: Set<string>
+): OrderProgressionPlan {
+  if (order.status === "CANCELLED" || order.status === "DELIVERED") {
+    return {
+      statusChanged: false,
+      targetStatus: order.status,
+      deliveredAt: null,
+      historyToInsert: [],
+    };
+  }
+
+  const elapsedSeconds = (Date.now() - new Date(order.placed_at).getTime()) / 1000;
+  let currentRank = ORDER_STATUS_RANK[order.status] ?? 0;
+  let targetStatus: OrderStatus = order.status;
+  const historyToInsert: OrderProgressionPlan["historyToInsert"] = [];
+
+  for (const milestone of LIFECYCLE_MILESTONES) {
+    const milestoneRank = ORDER_STATUS_RANK[milestone.status];
+    if (elapsedSeconds >= milestone.minSeconds && milestoneRank > currentRank) {
+      targetStatus = milestone.status;
+      currentRank = milestoneRank;
+      if (!recordedStatuses.has(milestone.status)) {
+        historyToInsert.push({ status: milestone.status, note: milestone.note });
+      }
+    }
+  }
+
+  return {
+    statusChanged: targetStatus !== order.status,
+    targetStatus,
+    deliveredAt: targetStatus === "DELIVERED" ? new Date().toISOString() : null,
+    historyToInsert,
+  };
+}
+
+async function applyOrderProgression(
+  orderId: string,
+  plan: OrderProgressionPlan
+): Promise<{ statusUpdated: boolean; historyInserted: boolean }> {
+  const admin = getSupabaseAdmin();
+  let historyInserted = false;
+
+  for (const entry of plan.historyToInsert) {
+    const { error } = await admin.from("order_status_history").insert({
+      order_id: orderId,
+      status: entry.status,
+      note: entry.note,
+    });
+    if (!error) historyInserted = true;
+  }
+
+  let statusUpdated = false;
+  if (plan.statusChanged) {
+    const { error } = await admin
+      .from("orders")
+      .update({
+        status: plan.targetStatus,
+        delivered_at: plan.deliveredAt,
+      })
+      .eq("id", orderId);
+    if (!error) statusUpdated = true;
+  }
+
+  return { statusUpdated, historyInserted };
+}
+
 /**
  * Deterministic time-elapsed order status simulator.
  * Persists transitions idempotently even if the user closes the app and returns later.
@@ -290,52 +374,49 @@ export async function syncOrderProgression(orderId: string): Promise<void> {
     .maybeSingle();
 
   if (error || !order) return;
-  if (order.status === "CANCELLED" || order.status === "DELIVERED") return;
-
-  const elapsedSeconds = (Date.now() - new Date(order.placed_at).getTime()) / 1000;
-  const orderIndexMap: Record<OrderStatus, number> = {
-    PLACED: 0,
-    ACCEPTED: 1,
-    PREPARING: 2,
-    OUT_FOR_DELIVERY: 3,
-    DELIVERED: 4,
-    CANCELLED: 99,
-  };
-
-  let currentRank = orderIndexMap[order.status as OrderStatus] ?? 0;
-  let targetStatus: OrderStatus = order.status as OrderStatus;
+  const status = order.status as OrderStatus;
+  if (status === "CANCELLED" || status === "DELIVERED") return;
 
   const { data: existingHistory } = await admin
     .from("order_status_history")
     .select("status")
     .eq("order_id", orderId);
 
-  const recordedStatuses = new Set((existingHistory ?? []).map((h) => h.status));
+  const recordedStatuses = new Set(
+    (existingHistory ?? []).map((h) => h.status as string)
+  );
+  const plan = planOrderProgression(
+    { status, placed_at: order.placed_at as string },
+    recordedStatuses
+  );
+  await applyOrderProgression(orderId, plan);
+}
 
-  for (const milestone of LIFECYCLE_MILESTONES) {
-    const milestoneRank = orderIndexMap[milestone.status];
-    if (elapsedSeconds >= milestone.minSeconds && milestoneRank > currentRank) {
-      targetStatus = milestone.status;
-      currentRank = milestoneRank;
-      if (!recordedStatuses.has(milestone.status)) {
-        await admin.from("order_status_history").insert({
-          order_id: orderId,
-          status: milestone.status,
-          note: milestone.note,
-        });
-      }
-    }
-  }
-
-  if (targetStatus !== order.status) {
-    await admin
-      .from("orders")
-      .update({
-        status: targetStatus,
-        delivered_at: targetStatus === "DELIVERED" ? new Date().toISOString() : null,
-      })
-      .eq("id", orderId);
-  }
+function buildOrderRecord(
+  o: Record<string, unknown>,
+  items: OrderRecord["items"],
+  history: OrderRecord["history"]
+): OrderRecord {
+  return {
+    id: o.id as string,
+    user_id: o.user_id as string,
+    restaurant_id: o.restaurant_id as string,
+    restaurant_name: (o.restaurants as { name?: string } | null)?.name,
+    group_order_id: o.group_order_id as string | null,
+    status: o.status as OrderStatus,
+    subtotal_paise: o.subtotal_paise as number,
+    delivery_fee_paise: o.delivery_fee_paise as number,
+    tax_paise: o.tax_paise as number,
+    total_paise: o.total_paise as number,
+    eta_minutes: o.eta_minutes as number,
+    delivery_address: o.delivery_address as string,
+    delivery_city: o.delivery_city as string,
+    placed_at: o.placed_at as string,
+    cancelled_at: o.cancelled_at as string | null,
+    delivered_at: o.delivered_at as string | null,
+    items: items ?? [],
+    history: history ?? [],
+  };
 }
 
 export async function getOrderById(
@@ -376,44 +457,109 @@ export async function getOrderById(
     .eq("order_id", orderId)
     .order("created_at", { ascending: true });
 
-  const o = refreshed ?? orderRow;
-  return {
-    id: o.id,
-    user_id: o.user_id,
-    restaurant_id: o.restaurant_id,
-    restaurant_name: (o.restaurants as { name?: string } | null)?.name,
-    group_order_id: o.group_order_id,
-    status: o.status,
-    subtotal_paise: o.subtotal_paise,
-    delivery_fee_paise: o.delivery_fee_paise,
-    tax_paise: o.tax_paise,
-    total_paise: o.total_paise,
-    eta_minutes: o.eta_minutes,
-    delivery_address: o.delivery_address,
-    delivery_city: o.delivery_city,
-    placed_at: o.placed_at,
-    cancelled_at: o.cancelled_at,
-    delivered_at: o.delivered_at,
-    items: items ?? [],
-    history: history ?? [],
-  };
+  const o = (refreshed ?? orderRow) as Record<string, unknown>;
+  return buildOrderRecord(o, items ?? [], history ?? []);
 }
 
 export async function listUserOrders(userId: string): Promise<OrderRecord[]> {
   const admin = getSupabaseAdmin();
   const { data: rows, error } = await admin
     .from("orders")
-    .select("id")
+    .select("*, restaurants(name)")
     .eq("user_id", userId)
     .order("placed_at", { ascending: false })
     .limit(30);
 
   if (error) throw new Error(`Failed listing orders: ${error.message}`);
-  const orders: OrderRecord[] = [];
-  for (const r of rows ?? []) {
-    orders.push(await getOrderById(userId, r.id));
+
+  const orderRows = (rows ?? []) as Array<Record<string, unknown>>;
+  if (orderRows.length === 0) return [];
+
+  const orderIds = orderRows.map((row) => row.id as string);
+
+  // Batch-load all items and history instead of one set of queries per order.
+  const [itemsResult, historyResult] = await Promise.all([
+    admin.from("order_items").select("*").in("order_id", orderIds),
+    admin
+      .from("order_status_history")
+      .select("*")
+      .in("order_id", orderIds)
+      .order("created_at", { ascending: true }),
+  ]);
+
+  const itemsByOrder = new Map<string, Array<Record<string, unknown>>>();
+  for (const item of (itemsResult.data ?? []) as Array<Record<string, unknown>>) {
+    const orderId = item.order_id as string;
+    const list = itemsByOrder.get(orderId) ?? [];
+    list.push(item);
+    itemsByOrder.set(orderId, list);
   }
-  return orders;
+
+  const historyByOrder = new Map<string, Array<Record<string, unknown>>>();
+  for (const h of (historyResult.data ?? []) as Array<Record<string, unknown>>) {
+    const orderId = h.order_id as string;
+    const list = historyByOrder.get(orderId) ?? [];
+    list.push(h);
+    historyByOrder.set(orderId, list);
+  }
+
+  // Apply progression in the same order as the previous per-order listing,
+  // persisting the same status transitions and history milestones.
+  const ordersWithInsertedHistory: string[] = [];
+  for (const row of orderRows) {
+    const orderId = row.id as string;
+    const existingHistory = historyByOrder.get(orderId) ?? [];
+    const plan = planOrderProgression(
+      {
+        status: row.status as OrderStatus,
+        placed_at: row.placed_at as string,
+      },
+      new Set(existingHistory.map((h) => h.status as string))
+    );
+
+    if (plan.statusChanged || plan.historyToInsert.length > 0) {
+      const applied = await applyOrderProgression(orderId, plan);
+      if (applied.statusUpdated) {
+        row.status = plan.targetStatus;
+        row.delivered_at = plan.deliveredAt;
+      }
+      if (applied.historyInserted) {
+        ordersWithInsertedHistory.push(orderId);
+      }
+    }
+  }
+
+  // Refresh history only for orders that gained new milestone rows.
+  if (ordersWithInsertedHistory.length > 0) {
+    const { data: refreshedHistory } = await admin
+      .from("order_status_history")
+      .select("*")
+      .in("order_id", ordersWithInsertedHistory)
+      .order("created_at", { ascending: true });
+
+    const refreshedByOrder = new Map<string, Array<Record<string, unknown>>>();
+    for (const h of (refreshedHistory ?? []) as Array<Record<string, unknown>>) {
+      const orderId = h.order_id as string;
+      const list = refreshedByOrder.get(orderId) ?? [];
+      list.push(h);
+      refreshedByOrder.set(orderId, list);
+    }
+    for (const orderId of ordersWithInsertedHistory) {
+      historyByOrder.set(
+        orderId,
+        refreshedByOrder.get(orderId) ?? historyByOrder.get(orderId) ?? []
+      );
+    }
+  }
+
+  return orderRows.map((row) => {
+    const orderId = row.id as string;
+    return buildOrderRecord(
+      row,
+      (itemsByOrder.get(orderId) ?? []) as OrderRecord["items"],
+      (historyByOrder.get(orderId) ?? []) as OrderRecord["history"]
+    );
+  });
 }
 
 export async function cancelOrder(

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -15,11 +15,12 @@ import {
   LogOut,
   Menu,
   X,
+  RefreshCw,
 } from "lucide-react";
 import { useTheme } from "@/components/layout/ThemeProvider";
+import { useAppState } from "@/components/layout/AppStateProvider";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils/cn";
-import type { UserProfile } from "@/types";
 
 const NAV_LINKS = [
   { href: "/genie", label: "Genie AI", icon: Sparkles },
@@ -34,21 +35,20 @@ export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const { profile, authLoading, authError, refreshState, logout } = useAppState();
   const [mobileOpen, setMobileOpen] = useState(false);
-
-  useEffect(() => {
-    fetch("/api/profile")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => setProfile(data?.profile ?? null))
-      .catch(() => setProfile(null));
-  }, [pathname]);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
-    setProfile(null);
-    router.push("/login");
-    router.refresh();
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logout();
+      setMobileOpen(false);
+      router.push("/login");
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return (
@@ -105,14 +105,32 @@ export function Navbar() {
             )}
           </Button>
 
-          {profile ? (
+          {authLoading ? (
+            <div className="hidden h-8 w-24 animate-pulse rounded-lg bg-[var(--muted)] sm:block" />
+          ) : authError ? (
+            <div className="hidden items-center gap-2 sm:flex">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void refreshState()}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry
+              </Button>
+            </div>
+          ) : profile ? (
             <div className="hidden items-center gap-2 sm:flex">
               <span className="rounded-lg bg-[var(--muted)] px-2.5 py-1 text-xs font-medium">
                 {profile.city} · {profile.diet}
               </span>
-              <Button variant="outline" size="sm" onClick={handleLogout}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleLogout}
+                disabled={loggingOut}
+              >
                 <LogOut className="h-3.5 w-3.5" />
-                Logout
+                {loggingOut ? "Logging out..." : "Logout"}
               </Button>
             </div>
           ) : (
@@ -158,14 +176,27 @@ export function Navbar() {
               );
             })}
             <div className="mt-2 flex items-center gap-2 border-t border-[var(--border)] pt-2">
-              {profile ? (
+              {authLoading ? (
+                <div className="h-8 w-full animate-pulse rounded-lg bg-[var(--muted)]" />
+              ) : authError ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="w-full"
+                  onClick={() => void refreshState()}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry account load
+                </Button>
+              ) : profile ? (
                 <Button
                   variant="outline"
                   size="sm"
                   className="w-full"
                   onClick={handleLogout}
+                  disabled={loggingOut}
                 >
-                  Logout ({profile.name})
+                  {loggingOut ? "Logging out..." : `Logout (${profile.name})`}
                 </Button>
               ) : (
                 <>

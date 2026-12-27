@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Clock,
@@ -25,14 +25,23 @@ const STEPS: Array<{ status: OrderStatus; label: string; icon: React.ComponentTy
 
 export function OrderTracker({
   initialOrder,
+  highlighted = false,
   onOrderUpdated,
 }: {
   initialOrder: OrderRecord;
+  highlighted?: boolean;
   onOrderUpdated?: (order: OrderRecord) => void;
 }) {
   const [order, setOrder] = useState<OrderRecord>(initialOrder);
   const [liveConnected, setLiveConnected] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const onOrderUpdatedRef = useRef(onOrderUpdated);
+  const eventSourceRef = useRef<EventSource | null>(null);
+
+  useEffect(() => {
+    onOrderUpdatedRef.current = onOrderUpdated;
+  }, [onOrderUpdated]);
 
   useEffect(() => {
     setOrder(initialOrder);
@@ -45,12 +54,18 @@ export function OrderTracker({
     }
 
     const es = new EventSource(`/api/orders/${order.id}/stream`);
+    eventSourceRef.current = es;
     es.onopen = () => setLiveConnected(true);
     es.addEventListener("status", (event) => {
       try {
         const updated = JSON.parse(event.data) as OrderRecord;
         setOrder(updated);
-        onOrderUpdated?.(updated);
+        onOrderUpdatedRef.current?.(updated);
+        if (updated.status === "DELIVERED" || updated.status === "CANCELLED") {
+          es.close();
+          eventSourceRef.current = null;
+          setLiveConnected(false);
+        }
       } catch {
         // ignore parse glitch
       }
@@ -61,23 +76,33 @@ export function OrderTracker({
 
     return () => {
       es.close();
+      if (eventSourceRef.current === es) eventSourceRef.current = null;
       setLiveConnected(false);
     };
-  }, [order.id, order.status, onOrderUpdated]);
+    // One stream per order id; status/callback updates must not reconnect it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order.id]);
 
   const handleCancel = async () => {
+    if (cancelling) return;
     setCancelling(true);
+    setCancelError(null);
     try {
       const res = await fetch(`/api/orders/${order.id}`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason: "Cancelled by user from tracker" }),
       });
-      if (res.ok) {
-        const json = await res.json();
-        setOrder(json.order);
-        onOrderUpdated?.(json.order);
-      }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Failed to cancel order");
+      const updated = json.order as OrderRecord;
+      setOrder(updated);
+      onOrderUpdatedRef.current?.(updated);
+      eventSourceRef.current?.close();
+      eventSourceRef.current = null;
+      setLiveConnected(false);
+    } catch (err) {
+      setCancelError(err instanceof Error ? err.message : "Failed to cancel order");
     } finally {
       setCancelling(false);
     }
@@ -90,7 +115,7 @@ export function OrderTracker({
     order.status === "PREPARING";
 
   return (
-    <Card>
+    <Card className={highlighted ? "ring-2 ring-[var(--primary)]" : undefined}>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
         <div>
           <CardTitle className="text-base">
@@ -101,6 +126,7 @@ export function OrderTracker({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {highlighted && <Badge variant="default">Just placed</Badge>}
           {liveConnected && (
             <Badge variant="veg" className="gap-1">
               <Radio className="h-3 w-3 animate-pulse" />
@@ -171,6 +197,12 @@ export function OrderTracker({
               </div>
             ))}
           </div>
+        )}
+
+        {cancelError && (
+          <p className="rounded-xl bg-red-500/10 p-2.5 text-xs text-red-700 dark:text-red-300">
+            {cancelError}
+          </p>
         )}
 
         {canCancel && (

@@ -254,9 +254,20 @@ export function createCommerceToolExecutors(profile: UserProfile) {
       rawArgs: z.input<typeof addToCartInputSchema>
     ): Promise<ToolExecutionEnvelope> {
       const args = parseToolArgs(addToCartInputSchema, rawArgs);
+      const swapRemoveId =
+        args.remove_dish_id && args.remove_dish_id !== args.dish_id
+          ? args.remove_dish_id
+          : undefined;
 
-      if (args.remove_dish_id) {
-        await updateCartItemQuantity(profile, args.remove_dish_id, 0);
+      if (swapRemoveId) {
+        const beforeSwap = await viewCart(profile);
+        if (!beforeSwap.items.some((i) => i.dish_id === swapRemoveId)) {
+          throw new AppError(
+            "CART_ITEM_NOT_FOUND",
+            `Dish ${swapRemoveId} is not in your cart.`,
+            404
+          );
+        }
       }
 
       let cart;
@@ -288,6 +299,11 @@ export function createCommerceToolExecutors(profile: UserProfile) {
           replace_different_restaurant: args.replace_different_restaurant,
           max_budget_rupees: args.max_budget_rupees,
         });
+      }
+
+      // Remove swapped-out dish only after replacement validation/addition succeeded
+      if (swapRemoveId && cart.items.some((i) => i.dish_id === swapRemoveId)) {
+        cart = await updateCartItemQuantity(profile, swapRemoveId, 0);
       }
 
       return {

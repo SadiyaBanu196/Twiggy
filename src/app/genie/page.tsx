@@ -1,45 +1,49 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback } from "react";
 import Link from "next/link";
-import { Sparkles, ShieldCheck } from "lucide-react";
+import { Sparkles, ShieldCheck, RefreshCw } from "lucide-react";
 import { GenieChat } from "@/components/chat/GenieChat";
 import { CartPanel } from "@/components/cart/CartPanel";
+import { useAppState } from "@/components/layout/AppStateProvider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import type { CartView, UserProfile } from "@/types";
 
 export default function GeniePage() {
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [cart, setCart] = useState<CartView | null>(null);
-  const [loading, setLoading] = useState(true);
+  const {
+    profile,
+    cart,
+    authLoading,
+    cartLoading,
+    authError,
+    cartError,
+    refreshState,
+    refreshCart,
+    setCart,
+  } = useAppState();
 
-  const refreshState = useCallback(async () => {
-    const [pRes, cRes] = await Promise.all([
-      fetch("/api/profile"),
-      fetch("/api/cart"),
-    ]);
-    if (pRes.ok) {
-      const pJson = await pRes.json();
-      setProfile(pJson.profile);
-    } else {
-      setProfile(null);
-    }
-    if (cRes.ok) {
-      const cJson = await cRes.json();
-      setCart(cJson.cart);
-    }
-  }, []);
+  const handleCartOrOrderChanged = useCallback(() => {
+    void refreshCart();
+  }, [refreshCart]);
 
-  useEffect(() => {
-    refreshState().finally(() => setLoading(false));
-  }, [refreshState]);
-
-  if (loading) {
+  if (authLoading) {
     return (
       <div className="py-12 text-center text-sm text-[var(--muted-foreground)]">
         Loading Genie workspace...
       </div>
+    );
+  }
+
+  if (authError) {
+    return (
+      <Card className="mx-auto max-w-lg space-y-4 p-8 text-center">
+        <h1 className="text-xl font-bold">Could not load your workspace</h1>
+        <p className="text-sm text-red-700 dark:text-red-300">{authError}</p>
+        <Button onClick={() => void refreshState()}>
+          <RefreshCw className="h-4 w-4" />
+          Retry
+        </Button>
+      </Card>
     );
   }
 
@@ -86,10 +90,21 @@ export default function GeniePage() {
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          <GenieChat profile={profile} onCartOrOrderChanged={refreshState} />
+          <GenieChat profile={profile} onCartOrOrderChanged={handleCartOrOrderChanged} />
         </div>
         <div>
-          <CartPanel cart={cart} onCartUpdated={refreshState} />
+          <CartPanel
+            cart={cart}
+            loading={cartLoading}
+            error={cartError}
+            onCartUpdated={async (nextCart) => {
+              if (nextCart) {
+                setCart(nextCart);
+                return;
+              }
+              await refreshCart();
+            }}
+          />
         </div>
       </div>
     </div>
