@@ -614,7 +614,17 @@ See [Security Documentation](docs/SECURITY.md) and [Security Audit Report](SECUR
 
 ---
 
-## 13. Future Scope
+## 13. AI Usage & Transparency
+
+AI tools were used as development assistants for code review, debugging, test generation, and UI refinement.
+
+All architectural decisions, application logic, integrations, and final implementation were reviewed and validated by me. I understand the codebase and can explain the design, trade-offs, and implementation details.
+
+AI assistance did not replace my understanding or ownership of the project.
+
+---
+
+## 14. Future Scope
 
 Potential future enhancements include:
 
